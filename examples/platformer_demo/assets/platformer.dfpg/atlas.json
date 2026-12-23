@@ -1,0 +1,154 @@
+{
+  "version": "1.0",
+  "name": "platformer_sprites",
+  "graphs": [
+    {
+      "id": 1,
+      "alias": "hero_idle",
+      "image": "hero_idle.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 },
+        { "id": 1, "x": 8, "y": 15 },
+        { "id": 2, "x": 8, "y": 1 }
+      ]
+    },
+    {
+      "id": 2,
+      "alias": "hero_run1",
+      "image": "hero_run1.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 },
+        { "id": 1, "x": 8, "y": 15 },
+        { "id": 2, "x": 8, "y": 1 }
+      ]
+    },
+    {
+      "id": 3,
+      "alias": "hero_run2",
+      "image": "hero_run2.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 },
+        { "id": 1, "x": 8, "y": 15 },
+        { "id": 2, "x": 8, "y": 1 }
+      ]
+    },
+    {
+      "id": 4,
+      "alias": "hero_jump",
+      "image": "hero_jump.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 },
+        { "id": 1, "x": 8, "y": 15 },
+        { "id": 2, "x": 8, "y": 1 }
+      ]
+    },
+    {
+      "id": 10,
+      "alias": "tile_grass",
+      "image": "tile_grass.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 11,
+      "alias": "tile_dirt",
+      "image": "tile_dirt.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 12,
+      "alias": "tile_brick",
+      "image": "tile_brick.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 13,
+      "alias": "tile_cloud",
+      "image": "tile_cloud.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 14,
+      "alias": "tile_hill",
+      "image": "tile_hill.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 15,
+      "alias": "tile_spike",
+      "image": "tile_spike.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 20,
+      "alias": "coin_1",
+      "image": "coin_1.png",
+      "control_points": [
+        { "id": 0, "x": 6, "y": 6 }
+      ]
+    },
+    {
+      "id": 21,
+      "alias": "coin_2",
+      "image": "coin_2.png",
+      "control_points": [
+        { "id": 0, "x": 6, "y": 6 }
+      ]
+    },
+    {
+      "id": 30,
+      "alias": "slime_1",
+      "image": "slime_1.png",
+      "control_points": [
+        { "id": 0, "x": 7, "y": 6 },
+        { "id": 1, "x": 7, "y": 11 }
+      ]
+    },
+    {
+      "id": 31,
+      "alias": "slime_2",
+      "image": "slime_2.png",
+      "control_points": [
+        { "id": 0, "x": 7, "y": 6 },
+        { "id": 1, "x": 7, "y": 11 }
+      ]
+    },
+    {
+      "id": 40,
+      "alias": "flag_1",
+      "image": "flag_1.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 12 },
+        { "id": 1, "x": 8, "y": 23 }
+      ]
+    },
+    {
+      "id": 41,
+      "alias": "flag_2",
+      "image": "flag_2.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 12 },
+        { "id": 1, "x": 8, "y": 23 }
+      ]
+    },
+    {
+      "id": 50,
+      "alias": "sparkle",
+      "image": "sparkle.png",
+      "control_points": [
+        { "id": 0, "x": 4, "y": 4 }
+      ]
+    }
+  ]
+}

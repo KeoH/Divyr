@@ -1,0 +1,25 @@
+<ui>
+  <link rel="stylesheet" href="hud.dcss" />
+
+  <box id="top-bar" class="row space-between">
+    <box class="row gap-md">
+      <label id="title-badge" class="badge">LUMEN CRYPT</label>
+      <label id="floor-label" class="stat">FLOOR {{ floor }}/{{ total_floors }}</label>
+      <label id="score-label" class="stat">SCORE {{ score:05d }}</label>
+      <label id="crystals-label" class="cyan">CRYSTALS {{ crystals }}/{{ total_crystals }}</label>
+      <label id="braziers-label" class="amber">BRAZIERS {{ braziers }}/{{ total_braziers }}</label>
+    </box>
+    <box class="row gap-md">
+      <label id="lights-label" class="violet">LIGHTS {{ active_lights }}/16</label>
+      <label id="hp-label" class="hp">HP {{ hp }}</label>
+    </box>
+  </box>
+
+  <box id="banner-box" class="banner hidden">
+    <label id="banner-text" class="banner-text">{{ banner }}</label>
+  </box>
+
+  <box id="controls-bar" class="row gap-md">
+    <label class="hint">WASD/ARROWS: Move   SPACE/CLICK: Lumen Bolt   F: Lantern ({{ lantern_mode }})   B: Bloom ({{ bloom_label }})   R: Restart   ESC: Quit</label>
+  </box>
+</ui>

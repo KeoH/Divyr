@@ -1,0 +1,322 @@
+{
+  "name": "styx_sprites",
+  "graphs": [
+    {
+      "id": 1,
+      "alias": "hero_idle_0",
+      "image": "hero_idle_0.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "alias": "hero_idle_1",
+      "image": "hero_idle_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "alias": "hero_run_0",
+      "image": "hero_run_0.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "alias": "hero_run_1",
+      "image": "hero_run_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "alias": "hero_run_2",
+      "image": "hero_run_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "alias": "hero_run_3",
+      "image": "hero_run_3.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "alias": "hero_atk_0",
+      "image": "hero_atk_0.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "alias": "hero_atk_1",
+      "image": "hero_atk_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "alias": "hero_atk_2",
+      "image": "hero_atk_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "alias": "hero_dash",
+      "image": "hero_dash.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "alias": "sentinel_idle",
+      "image": "sentinel_idle.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "alias": "sentinel_windup",
+      "image": "sentinel_windup.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "alias": "sentinel_strike",
+      "image": "sentinel_strike.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 74
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "alias": "oracle_idle",
+      "image": "oracle_idle.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 76
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "alias": "oracle_cast",
+      "image": "oracle_cast.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 76
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "alias": "prop_pillar",
+      "image": "prop_pillar.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 92
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "alias": "prop_brazier",
+      "image": "prop_brazier.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 36,
+          "y": 56
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "alias": "prop_altar",
+      "image": "prop_altar.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 48,
+          "y": 78
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "alias": "fx_cast_orb",
+      "image": "fx_cast_orb.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 18,
+          "y": 18
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "alias": "fx_enemy_orb",
+      "image": "fx_enemy_orb.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 18,
+          "y": 18
+        }
+      ]
+    }
+  ],
+  "animations": {
+    "hero_idle": {
+      "frames": [
+        "hero_idle_0",
+        "hero_idle_1"
+      ],
+      "fps": 3.5,
+      "loop": true
+    },
+    "hero_run": {
+      "frames": [
+        "hero_run_0",
+        "hero_run_1",
+        "hero_run_2",
+        "hero_run_3"
+      ],
+      "fps": 11.0,
+      "loop": true,
+      "events": {
+        "1": "step",
+        "3": "step"
+      }
+    },
+    "hero_attack": {
+      "frames": [
+        "hero_atk_0",
+        "hero_atk_1",
+        "hero_atk_2"
+      ],
+      "fps": 16.0,
+      "loop": false,
+      "events": {
+        "0": "windup",
+        "1": "hitbox_on",
+        "2": "hitbox_off"
+      }
+    },
+    "hero_dash": {
+      "frames": [
+        "hero_dash"
+      ],
+      "fps": 12.0,
+      "loop": false
+    },
+    "sentinel_idle": {
+      "frames": [
+        "sentinel_idle"
+      ],
+      "fps": 4.0,
+      "loop": true
+    },
+    "sentinel_attack": {
+      "frames": [
+        "sentinel_windup",
+        "sentinel_strike"
+      ],
+      "fps": 6.0,
+      "loop": false,
+      "events": {
+        "1": "strike"
+      }
+    },
+    "oracle_idle": {
+      "frames": [
+        "oracle_idle"
+      ],
+      "fps": 4.0,
+      "loop": true
+    },
+    "oracle_cast": {
+      "frames": [
+        "oracle_cast"
+      ],
+      "fps": 6.0,
+      "loop": false
+    }
+  }
+}

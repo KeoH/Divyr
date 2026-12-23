@@ -1,0 +1,72 @@
+<ui>
+  <link rel="stylesheet" href="hud.dcss" />
+
+  <!-- Top HUD bar: pointer-events: none lets arena clicks pass through -->
+  <box id="hud-bar" class="row space-between">
+    <box class="hud-group row gap-sm">
+      <image src="fpg('ui_sprites', 'heart')" class="icon" />
+      <label id="lives-label" class="stat">x{{ lives }}</label>
+      <progress id="hp-bar" value="{{ hp }}" max="{{ max_hp }}" />
+      <label id="hp-text" class="muted">{{ hp }}/{{ max_hp }}</label>
+    </box>
+
+    <box class="hud-center row gap-sm">
+      <label id="player-tag" class="tag">{{ player_name }}</label>
+      <label id="mode-badge" class="badge">{{ mode_label }}</label>
+    </box>
+
+    <box class="hud-group row gap-sm">
+      <image src="fpg('ui_sprites', 'coin')" class="icon" />
+      <label id="score-label" class="stat">SCORE {{ score:06d }}</label>
+    </box>
+  </box>
+
+  <!-- Scrollable Arena Event Log (mouse wheel scrolls overflow) -->
+  <box id="log-card" class="log-card col">
+    <label class="log-title">EVENT LOG (SCROLL)</label>
+    <scroll id="event-log" class="event-log col">
+      <label id="log-0" class="log-entry">{{ log_0 }}</label>
+      <label id="log-1" class="log-entry">{{ log_1 }}</label>
+      <label id="log-2" class="log-entry">{{ log_2 }}</label>
+      <label id="log-3" class="log-entry">{{ log_3 }}</label>
+      <label id="log-4" class="log-entry">{{ log_4 }}</label>
+      <label id="log-5" class="log-entry">{{ log_5 }}</label>
+      <label id="log-6" class="log-entry">{{ log_6 }}</label>
+      <label id="log-7" class="log-entry">{{ log_7 }}</label>
+    </scroll>
+  </box>
+
+  <!-- Bottom interactive toolbar with explicit spatial nav -->
+  <box id="action-dock" class="row gap-sm">
+    <button id="btn-heal" class="btn primary" tabindex="0" nav-right="#btn-damage">+20 HP</button>
+    <button id="btn-damage" class="btn danger" tabindex="1" nav-left="#btn-heal" nav-right="#btn-spawn">-20 HP</button>
+    <button id="btn-spawn" class="btn" tabindex="2" nav-left="#btn-damage" nav-right="#btn-hd-toggle">Spawn Orb</button>
+    <button id="btn-hd-toggle" class="btn" tabindex="3" nav-left="#btn-spawn" nav-right="#btn-pause">HD Badge</button>
+    <button id="btn-pause" class="btn accent" tabindex="4" nav-left="#btn-hd-toggle">Settings (ESC)</button>
+  </box>
+
+  <!-- Pause / Settings Modal Overlay using 9-slice FPG panel + Phase 3 widgets -->
+  <box id="pause-overlay" class="overlay hidden">
+    <box id="pause-panel" class="panel col gap-sm">
+      <label class="title">PAUSED • SETTINGS</label>
+      <label class="subtitle">9-Slice • Input • Slider • Spatial Nav • Transitions</label>
+
+      <box class="field col full-width">
+        <label class="field-label">Pilot Name</label>
+        <input id="input-name" type="text" placeholder="Enter callsign..." value="NOVA-7" maxlength="16" tabindex="10" nav-down="#slider-speed" />
+      </box>
+
+      <box class="field col full-width">
+        <label id="speed-label" class="field-label">Orb Speed: {{ speed_pct }}%</label>
+        <slider id="slider-speed" min="20" max="200" step="10" value="100" tabindex="11" nav-up="#input-name" nav-down="#btn-resume" />
+      </box>
+
+      <box class="col gap-sm full-width">
+        <button id="btn-resume" class="btn accent" tabindex="12" nav-up="#slider-speed" nav-down="#btn-difficulty">Resume Game</button>
+        <button id="btn-difficulty" class="btn" tabindex="13" nav-up="#btn-resume" nav-down="#btn-reset">Difficulty: {{ difficulty }}</button>
+        <button id="btn-reset" class="btn" tabindex="14" nav-up="#btn-difficulty" nav-down="#btn-quit">Reset Demo</button>
+        <button id="btn-quit" class="btn danger" tabindex="15" nav-up="#btn-reset" nav-down="#input-name">Quit</button>
+      </box>
+    </box>
+  </box>
+</ui>

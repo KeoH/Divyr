@@ -1,0 +1,298 @@
+---
+title: Instalación y Primer Proyecto
+description: Cómo instalar Divyr v0.6.0 en Linux, entender la estructura de un proyecto 2D/2.5D/3D con divyr.toml y ejecutar tu primer juego desde Divyr Studio o la CLI.
+---
+
+import { Steps, Tabs, TabItem, Aside, FileTree, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr v0.6.0" variant="tip" /> <Badge text="Raylib 2D / 2.5D / 3D" variant="note" />
+
+Divyr está compuesto por dos piezas desacopladas que colaboran a través de contratos abiertos: el **motor 2D, 2.5D y 3D `divyr`** (Python 3.12+ impulsado por **Raylib** / `pyray` + `Pillow`, con VFX, iluminación 2D/3D, físicas opcionales `divyr[physics]` y backend CPU *headless* integrado para tests y CI) y el estudio nativo **`divyr-studio`** (escrito en Rust con `egui`, `egui_glow` y `egui_dock`).
+
+---
+
+## Instalación
+
+Elige el método que mejor encaje con tu flujo de trabajo: instalación en el sistema mediante paquete `.deb` (ideal en Ubuntu/Debian) o compilación directa desde el repositorio para desarrollo.
+
+<Tabs>
+  <TabItem label="Paquete Ubuntu (.deb)">
+    El repositorio incluye el script `packaging/build-deb.sh`, que compila el binario *release* de `divyr-studio`, empaqueta los iconos, el lanzador `.desktop` y copia el motor `divyr` (junto con `uv.lock`) en `/usr/share/divyr-studio/engine`.
+
+    <Steps>
+      1. **Requisitos previos**: asegúrate de tener instalados `uv` (para Python 3.12+) y la toolchain de Rust (`cargo`, `rustc`) si vas a construir el paquete tú mismo.
+
+      2. **Compila y genera el `.deb`** desde la raíz del repositorio:
+         ```bash
+         ./packaging/build-deb.sh
+         ```
+         Esto generará el paquete `dist/divyr-studio_0.6.0_amd64.deb` (o la arquitectura de tu equipo).
+
+      3. **Instala el paquete en el sistema**:
+         ```bash
+         sudo apt install ./dist/divyr-studio_0.6.0_*.deb
+         ```
+
+      4. **Abre Divyr Studio** desde el menú de aplicaciones de Ubuntu o lanzando `divyr-studio` en tu terminal.
+    </Steps>
+
+    <Aside type="note" title="Entorno virtual sin permisos de root">
+      Cuando `divyr-studio` utiliza el motor instalado en `/usr/share/divyr-studio/engine` (directorio de solo lectura), configura automáticamente `UV_PROJECT_ENVIRONMENT=~/.cache/divyr-studio/venv` para ejecutar y exportar proyectos sin requerir `sudo`.
+    </Aside>
+  </TabItem>
+
+  <TabItem label="Desarrollo local (uv + cargo)">
+    Si quieres trabajar directamente sobre el monorepo de Divyr, solo necesitas **Python 3.12+**, **[`uv`](https://docs.astral.sh/uv/)** y **Rust (`cargo`)**.
+
+    <Steps>
+      1. **Sincroniza el entorno del motor Python (Raylib + Pillow)**:
+         ```bash
+         cd engine
+         uv sync
+         ```
+
+      2. **Verifica que el motor funciona correctamente** ejecutando la batería de pruebas (usa `HeadlessBackend` en CPU, sin requerir ventana ni OpenGL):
+         ```bash
+         uv run pytest -v
+         ```
+
+      3. **Compila y ejecuta `divyr-studio`** desde la carpeta `ide/`:
+         ```bash
+         cd ../ide
+         cargo run --release
+         ```
+    </Steps>
+
+    <Aside type="tip">
+      Para probar rápidamente cualquiera de las **5 demos incluidas** desde la raíz del monorepo:
+      - `uv run --project engine divyr run examples/shmup_demo` (2D)
+      - `uv run --project engine divyr run examples/platformer_demo` (2D)
+      - `uv run --project engine divyr run examples/ui_demo` (UI Toolkit)
+      - `uv run --project engine divyr run examples/platformer_25d_demo` (2.5D)
+      - `uv run --project engine divyr run examples/dungeon_3d_demo` (3D)
+    </Aside>
+  </TabItem>
+</Tabs>
+
+---
+
+## Estructura de un proyecto Divyr
+
+Un proyecto de Divyr es una carpeta con un manifiesto `divyr.toml`, tu script de entrada en Python y tus recursos 2D/2.5D/3D (sprites `.dfpg`, modelos `.glb`/`.gltf`/`.obj`, shaders GLSL, audio, mapas e interfaces `.dui`/`.dcss`):
+
+<FileTree>
+- mi_primer_juego/
+  - **divyr.toml** Manifiesto del proyecto (`[project]` + `[render3d]` opcional)
+  - **main.py** Script de entrada con tus procesos `Process` / `Process3D`
+  - **requirements.txt** Dependencias PyPI adicionales (opcional)
+  - assets/
+    - sprites.dfpg/ Librería gráfica moderna (atlas + PNGs, para 2D, UI y billboards 2.5D)
+      - atlas.json
+      - player.png
+      - enemies.png
+    - models/ Modelos 3D `.glb`, `.gltf`, `.obj` con nodos/marcadores (opcional)
+      - level1.glb
+    - shaders/ Shaders GLSL 330 `.vs` / `.fs` / `.glsl` recargables en vivo (opcional)
+      - custom.fs
+    - textures/ Texturas `PNG` / `JPG` / `BMP` / `TGA` (opcional)
+    - ui/ Interfaces declarativas del UI Toolkit
+      - hud.dui
+      - hud.dcss
+    - sfx/ Efectos `.wav` y música `.ogg`
+      - laser.wav
+      - jump.wav
+  - maps/
+    - level1.tilemap.json Niveles de tilemap 2D con paralaje y colisiones
+  - scenes/
+    - level1.scene.json Metadatos de escena 3D (opcional)
+</FileTree>
+
+<Aside type="caution" title="Guarda tus recursos en carpetas estándar">
+  El asistente de exportación (PyInstaller y Nuitka) empaqueta automáticamente `assets/`, `divyr.toml` y, cuando existen en la raíz del proyecto, `ui/`, `models/`, `shaders/` y `scenes/`. Todos los cargadores del motor usan `resolve_resource_path()` para localizar rutas relativas incluso dentro de ejecutables congelados.
+</Aside>
+
+---
+
+## Anatomía de `divyr.toml`
+
+El archivo `divyr.toml` define los parámetros globales del runtime bajo `[project]` y, para proyectos 2.5D o 3D, la sección opcional `[render3d]`:
+
+```toml
+[project]
+name = "mi_primer_juego"
+version = "0.1.0"
+divyr_version = ">=0.6.0"
+resolution = [640, 360]
+fps = 60
+entry_point = "main.py"
+window_title = "Mi Primer Juego en Divyr"
+scale = 2
+mode = "2.5d"
+backend = "auto"
+dependencies = []
+
+[render3d]
+fov = 52.0
+near = 0.1
+far = 150.0
+ambient_color = [78, 92, 128]
+msaa = true
+vsync = true
+```
+
+### Claves de `[project]`
+
+| Clave | Tipo | Obligatoria | Valor por defecto | Descripción |
+| :--- | :--- | :---: | :--- | :--- |
+| `name` | `string` | Sí | — | Identificador del proyecto. |
+| `version` | `string` | No | `"0.1.0"` | Versión semántica del juego. |
+| `divyr_version` | `string` | No | `">=0.1.0"` | Restricción de versión compatible del motor `divyr` (usa `">=0.6.0"` para VFX, `*.scene.json` y físicas). |
+| `resolution` | `[int, int]` | No | `[320, 240]` | Resolución lógica del lienzo `[ancho, alto]` en píxeles (`>= 1`). |
+| `fps` | `int` | No | `60` | Reloj lógico de paso fijo (*fixed timestep*) en fotogramas por segundo. |
+| `entry_point` | `string` | No | `"main.py"` | Ruta POSIX relativa al script Python principal. |
+| `window_title` | `string` | No | `<name>` | Título de la ventana del sistema operativo. |
+| `scale` | `int` | No | `2` | Multiplicador entero del tamaño de ventana sobre `resolution`. |
+| `mode` | `string` | No | `"2d"` | Pipeline de renderizado: `"2d"`, `"2.5d"` o `"3d"`. |
+| `backend` | `string` | No | `"auto"` | Selector de backend: `"auto"` (Raylib GPU con ventana, `HeadlessBackend` con `--headless`), `"raylib"` o `"headless"`. |
+| `dependencies` | `list[string]` | No | `[]` | Paquetes PEP 508 de PyPI (ej. `["requests", "sqlalchemy>=2.0"]`) inyectados automáticamente con `uv run --with`. |
+
+### Claves de `[render3d]` (opcional, para `mode = "2.5d"` o `"3d"`)
+
+| Clave | Tipo | Defecto | Descripción |
+| :--- | :--- | :---: | :--- |
+| `fov` | `float` | `45.0` | Campo de visión vertical en grados para `Camera3D`. |
+| `near` | `float` | `0.1` | Plano de recorte cercano (*near clip*). |
+| `far` | `float` | `1000.0` | Plano de recorte lejano (*far clip*). |
+| `msaa` | `bool` | `false` | Activa antialiasing MSAA 4× en el contexto OpenGL de Raylib. |
+| `vsync` | `bool` | `true` | Activa sincronización vertical (*V-Sync*) en la ventana de Raylib. |
+| `ambient_color` | `[int, int, int]` | `[90, 95, 110]` | Color RGB de iluminación ambiental base (`0..255`). |
+
+---
+
+## Tu primer proyecto paso a paso
+
+<Steps>
+  1. **Crea un proyecto desde Divyr Studio**
+
+     Abre `divyr-studio` y selecciona **File → New Project…** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>), o haz clic en **+ New Project** en la pantalla de bienvenida. Puedes partir de 5 plantillas listas para ejecutar:
+     - *Blank Project (2D)*
+     - *Vertical Shoot'em Up (2D)*
+     - *2D Platformer*
+     - *2.5D Platformer (3D Level + 2D Sprites)*
+     - *3D Action / Scene Starter*
+
+     También puedes abrir cualquiera de los ejemplos oficiales desde **File → Open Example**.
+
+     <figure class="divyr-shot">
+       <img
+         src="/screenshots/ide-workspace-overview.png"
+         alt="Divyr Studio con un proyecto abierto mostrando el árbol de archivos, editor principal, consola y depurador"
+       />
+       <figcaption>
+         Área de trabajo de <code>divyr-studio</code> recién abierto sobre un proyecto: Explorador a la izquierda, editores en el centro, Consola abajo e Inspector IPC a la derecha.
+       </figcaption>
+     </figure>
+
+  2. **Escribe tu primer `Process` en `main.py`**
+
+     Abre `main.py` en el editor de código integrado. En Divyr v0.6.0 puedes crear superficies procedimentales directamente con `divyr.Surface` (100 % independiente del backend) y ceder el control en cada fotograma lógico mediante `yield frame()`:
+
+     ```python
+     import divyr
+     from divyr import Process, Surface, frame, key, write
+
+
+     def crear_fpg_inicial():
+         fpg = divyr.create_fpg("demo")
+         nave = Surface((16, 16))
+         nave.draw_rect((99, 102, 241, 255), (4, 2, 8, 12), border_radius=2)
+         nave.draw_rect((56, 189, 248, 255), (6, 4, 4, 4))
+         fpg.add_surface(1, nave, alias="nave", control_points={0: (8, 8), 1: (8, 0)})
+         return fpg
+
+
+     class Jugador(Process):
+         def main(self):
+             self.graph = "nave"
+             self.x = 160.0
+             self.y = 180.0
+             self.z = 0
+             while True:
+                 if key("left"):
+                     self.x = max(12.0, self.x - 2.5)
+                 if key("right"):
+                     self.x = min(308.0, self.x + 2.5)
+                 if key("up"):
+                     self.y = max(12.0, self.y - 2.5)
+                 if key("down"):
+                     self.y = min(228.0, self.y + 2.5)
+                 yield frame()
+
+
+     class Juego(Process):
+         def main(self):
+             crear_fpg_inicial()
+             write(8, 8, "FLECHAS PARA MOVERTE", color=(230, 237, 243), size=12)
+             Jugador()
+             while True:
+                 yield frame()
+
+
+     if __name__ == "__main__":
+         divyr.run(Juego, width=320, height=240, fps=60, scale=3, title="Mi Primer Juego")
+     ```
+
+     <figure class="divyr-shot">
+       <img
+         src="/screenshots/ide-code-editor.png"
+         alt="Editor de código Python en Divyr Studio con resaltado de sintaxis y números de línea"
+       />
+       <figcaption>
+         Editor de código Python y GLSL integrado en <code>divyr-studio</code> con resaltado específico para la API 2D/2.5D/3D de Divyr, numeración de líneas y guardado rápido (<kbd>Ctrl</kbd>+<kbd>S</kbd>).
+       </figcaption>
+     </figure>
+
+  3. **Ejecuta y depura tu juego**
+
+     - Pulsa <kbd>F5</kbd> (**Project → Run Game**) para lanzar el juego en Raylib con salida en vivo en la Consola.
+     - Pulsa <kbd>F6</kbd> (**Project → Debug Game (IPC)**) para iniciarlo con el servidor JSON-RPC 2.0 v1.3 activo en `127.0.0.1:19890` y conectar automáticamente el panel **Live Debugger**.
+     - Pulsa <kbd>Shift</kbd>+<kbd>F5</kbd> para detener la ejecución o <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd> para reiniciar.
+</Steps>
+
+---
+
+## Ejecución desde la línea de comandos (CLI)
+
+El motor `divyr` es completamente independiente del IDE y ofrece una CLI limpia para ejecutar juegos 2D/2.5D/3D, activar el depurador IPC o correr pruebas automatizadas en CI sin dependencias de servidor gráfico:
+
+```bash
+# Ejecutar una carpeta de proyecto (lee automáticamente divyr.toml)
+uv run --project engine divyr run examples/platformer_25d_demo
+
+# Activar el servidor de depuración IPC v1.3 en el puerto por defecto (19890)
+uv run --project engine divyr run examples/dungeon_3d_demo --debug-port 19890
+
+# Ejecutar 120 fotogramas en modo headless (usa HeadlessBackend en CPU, ideal para CI)
+uv run --project engine divyr run examples/platformer_demo --headless --max-frames 120
+
+# Forzar explícitamente un backend y sobrescribir escala o FPS desde la CLI
+uv run --project engine divyr run examples/shmup_demo --backend raylib --scale 4 --fps 60
+```
+
+| Flag | Descripción |
+| :--- | :--- |
+| `--debug-port [PORT]` | Activa el servidor TCP JSON-RPC 2.0 v1.3 en `127.0.0.1` (puerto `19890` por defecto). |
+| `--headless` | Ejecuta sin ventana ni GPU usando el backend CPU `HeadlessBackend` (100 % Pillow). |
+| `--backend {auto,raylib,headless}` | Sobrescribe el backend definido en `divyr.toml` (por defecto `auto`). |
+| `--max-frames N` | Detiene automáticamente el motor tras simular `N` fotogramas lógicos. |
+| `--scale N` | Sobrescribe el multiplicador entero de escala de la ventana. |
+| `--fps N` | Sobrescribe el objetivo de FPS lógicos definido en `divyr.toml`. |
+| `--version` | Muestra la versión del motor (`divyr 0.6.0`). |
+
+---
+
+## Siguientes pasos
+
+- Realiza el [Recorrido completo por Divyr Studio](/guia/ide-divyr-studio/) para dominar cada editor integrado (incluyendo el compositor visual `Scene3DEditor`, el visor `.glb` y el editor GLSL).
+- Construye tu primer nivel híbrido en [Plataformas 2.5D](/tutoriales/plataformas-25d/), un mundo completo en [Juegos 3D con Process3D](/tutoriales/juegos-3d-raylib/) o añade efectos avanzados en [VFX, Shaders, Iluminación y Físicas](/tutoriales/vfx-shaders-y-fisicas/).
+- Consulta la [Referencia de Arquitectura y CLI](/referencia/arquitectura-y-cli/) y la [Referencia de API 3D, Escenas `.scene.json` e IPC v1.3](/referencia/api-3d-e-ipc/).

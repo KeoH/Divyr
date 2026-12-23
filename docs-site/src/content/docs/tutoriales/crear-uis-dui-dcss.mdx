@@ -1,0 +1,775 @@
+---
+title: "Crear Interfaces (UI) con .dui y .dcss"
+description: "Guía completa del Divyr UI Toolkit: diseña HUDs, menús de pausa, formularios e interfaces HD usando XML (.dui), CSS (.dcss), Flexbox, 9-slice, data binding reactivo y el Visual UI Builder."
+---
+
+import { Steps, Aside, Tabs, TabItem, FileTree, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr v0.6.0" variant="tip" /> <Badge text="UI Toolkit" variant="note" /> <Badge text="Visual Builder" variant="success" />
+
+En este tutorial aprenderás a construir interfaces completas para tus juegos en Divyr usando el **Divyr UI Toolkit**: un sistema declarativo inspirado en Unity UI Toolkit y HTML+CSS, completamente integrado con el ciclo de vida de procesos DIV, el escalado pixel-art/HD y el editor visual de **Divyr Studio**.
+
+Al terminar tendrás un dominio práctico de:
+
+- Layouts responsivos con **Flexbox**, unidades `px`, `%`, `vw`, `vh` y variables CSS (`:root` / `var()`).
+- Sprites `.dfpg` y paneles **9-slice** escalables sin deformación.
+- El catálogo completo de **8 widgets** (`<box>`, `<label>`, `<button>`, `<image>`, `<progress>`, `<input>`, `<slider>`, `<scroll>`), estados interactivos y **transiciones CSS**.
+- Conexión con Python mediante `UIProcess`, **data binding reactivo** (`{{ score:06d }}`), callbacks, polling estilo DIV y navegación espacial por **teclado y gamepad**.
+- Flujo de diseño visual en **Divyr Studio** con **hot-reload instantáneo** (`Ctrl+S`) e inspección en vivo en el `UI Tree`.
+
+---
+
+## 1. Divyr UI Toolkit: arquitectura y cuándo usarlo
+
+En lugar de posicionar rectángulos y textos manualmente píxel a píxel desde Python, Divyr separa la **estructura** de tu interfaz (archivos `.dui` en XML estricto) de su **apariencia** (hojas de estilo `.dcss` con un subconjunto limpio de CSS) y de su **lógica** (un proceso `UIProcess` en Python).
+
+### Convención de carpetas (`assets/ui/`)
+
+Guarda siempre tus documentos `.dui` y hojas `.dcss` dentro de `assets/ui/`:
+
+<FileTree>
+- mi_juego/
+  - divyr.toml
+  - main.py
+  - assets/
+    - ui_sprites.dfpg/
+      - atlas.json
+      - heart.png
+      - coin.png
+      - panel_9slice.png
+    - **ui/**
+      - **hud.dui**
+      - **hud.dcss**
+      - **hd_banner.dui**
+      - **hd_banner.dcss**
+</FileTree>
+
+<Aside type="tip" title="Empaquetado automático garantizado">
+  El **Export Wizard** de Divyr Studio empaqueta automáticamente la carpeta `assets/` completa y `divyr.toml` al generar binarios con **PyInstaller**, **Nuitka** o paquetes **`.deb`**. Además, `load_ui()` y `<link rel="stylesheet" href="..." />` resuelven todas las rutas mediante `resolve_resource_path()`, por lo que tus interfaces funcionarán tanto en desarrollo como en ejecutables distribuidos.
+</Aside>
+
+### ¿Cuándo usar `write()` vs Divyr UI Toolkit?
+
+Divyr ofrece dos formas complementarias de mostrar información en pantalla:
+
+| Característica | `write()` (TextManager) | Divyr UI Toolkit (`.dui` + `.dcss`) |
+| :--- | :--- | :--- |
+| **Caso de uso ideal** | Contadores rápidos, prototipos, etiquetas flotantes de depuración | HUDs completos, menús, inventarios, ajustes, diálogos, formularios |
+| **Layout** | Coordenadas absolutas `(x, y)` manuales | Flexbox (`row`/`column`, `gap`, alineación) + `position: absolute` |
+| **Widgets interactivos** | Ninguno (solo texto) | Botones, barras de progreso, inputs de texto, sliders, áreas con scroll |
+| **Gráficos y paneles** | No aplica | Imágenes PNG, sprites `.dfpg` y paneles **9-slice** |
+| **Estados y animaciones** | Manual por código | `:hover`, `:active`, `:focus`, `:disabled` y `transition` CSS |
+| **Navegación** | Manual por código | Ratón + `Tab` + flechas + **gamepad** (D-pad / stick) |
+| **Z-order por defecto** | `z = -1000` | `z = -500` (HUD) o `z = -1500` (modales por encima de `write()`) |
+| **Edición en IDE** | Solo código Python | **Visual UI Builder** de 3 paneles + Split Code + Hot-Reload |
+
+### Resoluciones lógicas y modo HD (`coordinate_space="window"`)
+
+El sistema de UI soporta cualquier resolución lógica definida en `divyr.toml`, desde `320×240` pixel-art clásico hasta `640×360`, `1280×720` o `1920×1080`, adaptándose con unidades `px`, `%`, `vw` y `vh`.
+
+Además, al cargar un documento puedes elegir su **espacio de coordenadas**:
+
+- **`coordinate_space="logical"` (por defecto):** la UI se dibuja sobre el lienzo lógico del juego (`RenderTexture2D` cacheado en GPU bajo **Raylib**, o `divyr.Surface` CPU en `--headless`) y se intercala con tus `Process` y textos `write()` según la convención clásica de `z` (mayor `z` = más atrás, menor `z` = más delante). En modos **2.5D y 3D**, la UI se compone limpiamente encima de la escena 3D (como en `platformer_25d_demo` y `dungeon_3d_demo`).
+- **`coordinate_space="window"`:** la UI se renderiza directamente sobre la superficie nativa de la ventana del sistema operativo **después** de escalar el lienzo lógico. Es perfecto para textos súper nítidos en alta definición, subtítulos o menús de opciones sobre un juego de baja resolución (`320×180` o `640×360`). En modo `--headless` realiza *fallback* limpio al lienzo lógico para pruebas automatizadas.
+
+---
+
+## 2. Tu primer HUD paso a paso (`hud.dui` + `hud.dcss`)
+
+Vamos a construir el HUD completo de `examples/ui_demo`, que incluye barra superior con corazones, barra de vida reactiva, etiqueta de piloto, puntuación formateada a 6 dígitos, un registro de eventos con scroll y una barra inferior de acciones.
+
+<figure class="divyr-shot">
+  <img src="/screenshots/game-ui-hud.png" alt="HUD en ejecución de Divyr UI Demo mostrando barra superior con iconos FPG, barra de vida, registro con scroll, dock inferior y badge HD en espacio window" />
+  <figcaption>HUD real en ejecución (<code>examples/ui_demo</code>): barra superior con sprites <code>.dfpg</code>, panel <code>&lt;scroll&gt;</code> lateral, barra de botones inferior y etiqueta HD en espacio <code>window</code>.</figcaption>
+</figure>
+
+### Paso 1: Estructura XML en `assets/ui/hud.dui`
+
+Todo documento `.dui` es **XML estricto** (etiquetas cerradas correctamente, atributos entre comillas y un único elemento raíz `<ui>`):
+
+```xml
+<ui>
+  <link rel="stylesheet" href="hud.dcss" />
+
+  <!-- Barra superior del HUD: pointer-events: none deja pasar clics al juego -->
+  <box id="hud-bar" class="row space-between">
+    <box class="hud-group row gap-sm">
+      <image src="fpg('ui_sprites', 'heart')" class="icon" />
+      <label id="lives-label" class="stat">x{{ lives }}</label>
+      <progress id="hp-bar" value="{{ hp }}" max="{{ max_hp }}" />
+      <label id="hp-text" class="muted">{{ hp }}/{{ max_hp }}</label>
+    </box>
+
+    <box class="hud-center row gap-sm">
+      <label id="player-tag" class="tag">{{ player_name }}</label>
+      <label id="mode-badge" class="badge">{{ mode_label }}</label>
+    </box>
+
+    <box class="hud-group row gap-sm">
+      <image src="fpg('ui_sprites', 'coin')" class="icon" />
+      <label id="score-label" class="stat">SCORE {{ score:06d }}</label>
+    </box>
+  </box>
+
+  <!-- Registro de eventos desplazable con rueda del ratón -->
+  <box id="log-card" class="log-card col">
+    <label class="log-title">EVENT LOG (SCROLL)</label>
+    <scroll id="event-log" class="event-log col">
+      <label id="log-0" class="log-entry">{{ log_0 }}</label>
+      <label id="log-1" class="log-entry">{{ log_1 }}</label>
+      <label id="log-2" class="log-entry">{{ log_2 }}</label>
+      <label id="log-3" class="log-entry">{{ log_3 }}</label>
+      <label id="log-4" class="log-entry">{{ log_4 }}</label>
+      <label id="log-5" class="log-entry">{{ log_5 }}</label>
+      <label id="log-6" class="log-entry">{{ log_6 }}</label>
+      <label id="log-7" class="log-entry">{{ log_7 }}</label>
+    </scroll>
+  </box>
+
+  <!-- Barra inferior interactiva con navegación espacial explícita -->
+  <box id="action-dock" class="row gap-sm">
+    <button id="btn-heal" class="btn primary" tabindex="0" nav-right="#btn-damage">+20 HP</button>
+    <button id="btn-damage" class="btn danger" tabindex="1" nav-left="#btn-heal" nav-right="#btn-spawn">-20 HP</button>
+    <button id="btn-spawn" class="btn" tabindex="2" nav-left="#btn-damage" nav-right="#btn-hd-toggle">Spawn Orb</button>
+    <button id="btn-hd-toggle" class="btn" tabindex="3" nav-left="#btn-spawn" nav-right="#btn-pause">HD Badge</button>
+    <button id="btn-pause" class="btn accent" tabindex="4" nav-left="#btn-hd-toggle">Settings (ESC)</button>
+  </box>
+</ui>
+```
+
+Fíjate en tres detalles clave del marcado:
+
+1. **`<link rel="stylesheet" href="hud.dcss" />`** carga la hoja de estilos relativa al propio `.dui`.
+2. **`src="fpg('ui_sprites', 'heart')"`** (también válido con comillas dobles en `.dcss`: `fpg("ui_sprites", "heart")`) referencia directamente un sprite de un `.dfpg` ya cargado por su nombre y alias (o ID numérico).
+3. **`{{ score:06d }}`** aplica los especificadores de formato de Python directamente en el texto reactivo (por ejemplo `000450`).
+
+### Paso 2: Estilos Flexbox, variables CSS y 9-slice en `assets/ui/hud.dcss`
+
+Ahora definimos la paleta con **variables CSS** en `:root`, las utilidades Flexbox y el posicionamiento de cada bloque:
+
+```css
+:root {
+  --bg-base: #0d1017;
+  --bg-panel: #131722eb;
+  --bg-surface: #1c2233;
+  --border-subtle: #334155;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-active: #4f46e5;
+  --success: #22c55e;
+  --danger: #ef4444;
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+}
+
+ui {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.space-between {
+  justify-content: space-between;
+}
+
+.gap-sm {
+  gap: 7px;
+}
+
+#hud-bar {
+  position: absolute;
+  top: 10px;
+  left: 2vw;
+  right: 2vw;
+  padding: 6px 12px;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+}
+
+#hp-bar {
+  width: 104px;
+  height: 10px;
+  background-color: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+#hp-bar::fill {
+  background-color: var(--success);
+}
+
+#hp-bar.low::fill {
+  background-color: var(--danger);
+}
+```
+
+### Unidades responsivas y paneles 9-slice
+
+Divyr soporta cuatro unidades numéricas además de `auto`:
+
+- **`px`**: píxeles exactos en el espacio de coordenadas activo (`logical` o `window`).
+- **`%`**: porcentaje respecto al contenedor padre (`width: 100%`, `left: 50%`).
+- **`vw` / `vh`**: porcentaje del ancho o alto del *viewport* (`left: 2vw`, `width: 48vw`).
+
+Para fondos de cuadros de diálogo, botones ornamentados o ventanas retro que deben estirarse a cualquier tamaño sin pixelar ni deformar sus esquinas, utiliza **9-slice** con `background-image` + `background-slice` (o `border-image-slice`):
+
+```css
+.panel {
+  width: 48vw;
+  min-width: 268px;
+  max-width: 340px;
+  padding: 14px 18px;
+  background-image: fpg("ui_sprites", "panel_9slice");
+  background-slice: 8 8 8 8; /* top right bottom left en píxeles */
+  background-color: var(--bg-panel);
+  border-radius: 8px;
+  pointer-events: auto;
+}
+```
+
+También puedes declarar el recorte 9-slice directamente en el `atlas.json` de tu `.dfpg` con `"nine_slice": [8, 8, 8, 8]` para que cualquier `<image>` o `background-image` que use ese sprite herede el escalado 9-slice automáticamente.
+
+<Aside type="caution" title="Orden de cascada para clases de utilidad como .hidden">
+  La especificidad en `.dcss` sigue el estándar `(id, clase+pseudo, etiqueta)` más el orden en el archivo. Si defines `.overlay { display: flex; }`, coloca `.hidden, .overlay.hidden { display: none; }` **al final del archivo `.dcss`** para que siempre gane al ocultar un modal.
+</Aside>
+
+---
+
+## 3. Catálogo completo de Widgets, Estados y Transiciones
+
+El Divyr UI Toolkit incluye **8 widgets nativos** diseñados para juegos 2D, 2.5D y 3D.
+
+| Etiqueta | Alias | Atributos clave | Pseudo-elementos / Comportamiento |
+| :--- | :--- | :--- | :--- |
+| `<box>` | `<div>` | `id`, `class`, `style`, `tabindex`, `nav-*` | Contenedor Flexbox; desplazable si usa `overflow: scroll` o `overflow-y: scroll\|auto` |
+| `<label>` | `<span>` | `id`, `class`, `style` | Renderiza texto con `antialias` (controlable con `-divyr-antialias`) y expresiones `{{ ... }}` |
+| `<button>` | — | `tabindex`, `disabled`, `nav-*` | Clicable y enfocable; dispara `click`, soporta `:hover`, `:active`, `:focus`, `:disabled` |
+| `<image>` | — | `src`, `id`, `class`, `style` | Carga PNG (`assets/...`) o sprite `.dfpg` (`fpg("atlas", "alias")`); soporta 9-slice |
+| `<progress>` | — | `value`, `max` | Barra de progreso de solo lectura; su relleno interior se estiliza con `::fill` |
+| `<input>` | — | `type="text"`, `value`, `placeholder`, `maxlength`, `disabled`, `tabindex`, `nav-*` | Campo de texto de una línea con Unicode/IME, cursor (`Left`/`Right`/`Home`/`End`), `Backspace`/`Delete`, eventos `change` y `submit` (`Enter`) |
+| `<slider>` | — | `min`, `max`, `step`, `value`, `disabled`, `tabindex`, `nav-*` | Deslizador numérico interactivo por arrastre de ratón o flechas/gamepad; estilizable con `::fill` y `::thumb`; dispara `change` |
+| `<scroll>` | — | `id`, `class`, `style` | Contenedor con `overflow: scroll` por defecto, rueda del ratón, recorte de hijos, indicador de barra de scroll y `el.scroll_to(y)` |
+
+### Ejemplos de `<input>`, `<slider>` y `<scroll>`
+
+<Tabs>
+  <TabItem label="<input type='text'>">
+    ```xml
+    <box class="field col full-width">
+      <label class="field-label">Nombre de piloto</label>
+      <input
+        id="input-name"
+        type="text"
+        placeholder="Introduce tu indicativo..."
+        value="NOVA-7"
+        maxlength="16"
+        tabindex="10"
+        nav-down="#slider-speed"
+      />
+    </box>
+    ```
+    ```css
+    input {
+      width: 100%;
+      height: 24px;
+      padding: 3px 8px;
+      background-color: #0d1017;
+      border: 1px solid var(--border-subtle);
+      border-radius: 4px;
+      color: var(--text-main);
+      font-size: 12px;
+      pointer-events: auto;
+      transition: border-color 140ms ease-out, background-color 140ms ease-out;
+    }
+
+    input:focus {
+      border-color: var(--accent-hover);
+      background-color: #161c2d;
+    }
+    ```
+    Cuando un `<input>` recibe el foco, el motor captura automáticamente caracteres UTF-8 desde la entrada de texto de Raylib (`InputState`), dibuja el cursor parpadeante y bloquea las teclas de juego (`ui_wants_keyboard() == True`) para que escribir `"WASD"` o `"P"` no mueva ni pause a tu personaje.
+  </TabItem>
+
+  <TabItem label="<slider>">
+    ```xml
+    <box class="field col full-width">
+      <label id="speed-label" class="field-label">Velocidad: {{ speed_pct }}%</label>
+      <slider
+        id="slider-speed"
+        min="20"
+        max="200"
+        step="10"
+        value="100"
+        tabindex="11"
+        nav-up="#input-name"
+        nav-down="#btn-resume"
+      />
+    </box>
+    ```
+    ```css
+    slider {
+      width: 100%;
+      height: 16px;
+      background-color: #1e293b;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      pointer-events: auto;
+    }
+
+    slider::fill {
+      background-color: var(--accent);
+    }
+
+    slider::thumb {
+      width: 12px;
+      height: 16px;
+      background-color: #e0e7ff;
+      border: 1px solid var(--accent-hover);
+      border-radius: 4px;
+    }
+    ```
+    El usuario puede arrastrar el tirador (`::thumb`) con el ratón o moverlo en incrementos de `step` usando las flechas izquierda/derecha o el D-pad del mando cuando el `<slider>` tiene el foco.
+  </TabItem>
+
+  <TabItem label="<scroll>">
+    ```xml
+    <box id="log-card" class="log-card col">
+      <label class="log-title">HISTORIAL DE COMBATE</label>
+      <scroll id="event-log" class="event-log col">
+        <label class="log-entry">{{ log_0 }}</label>
+        <label class="log-entry">{{ log_1 }}</label>
+        <label class="log-entry">{{ log_2 }}</label>
+        <label class="log-entry">{{ log_3 }}</label>
+      </scroll>
+    </box>
+    ```
+    ```css
+    .event-log {
+      width: 100%;
+      height: 68px;
+      padding: 3px 4px;
+      gap: 4px;
+      align-items: stretch;
+      background-color: #0d1017aa;
+      border: 1px solid #1e293b;
+      border-radius: 4px;
+      overflow: scroll;
+      pointer-events: auto;
+    }
+    ```
+    El contenedor `<scroll>` recorta sus hijos dentro del rectángulo visible, ajusta las coordenadas de clic de sus hijos al desplazamiento vertical actual y te permite desplazarlo por código mediante `doc.query("#event-log").scroll_to(0)`.
+  </TabItem>
+</Tabs>
+
+### Pseudo-clases y Transiciones CSS
+
+Los elementos interactivos responden automáticamente a **cuatro pseudo-clases**:
+
+- **`:hover`** — el puntero está encima del elemento.
+- **`:active`** — botón del ratón presionado o tecla `Enter`/`Space`/gamepad `confirm` pulsada.
+- **`:focus`** — elemento seleccionado por clic, `Tab`, flechas o mando.
+- **`:disabled`** — elemento con el atributo `disabled` activado (ignora clics y foco).
+
+Para que tus botones y paneles tengan tacto pulido sin animaciones manuales en Python, usa **`transition`**:
+
+```css
+.btn {
+  padding: 5px 10px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  color: var(--text-main);
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, opacity 150ms ease;
+}
+
+.btn:hover {
+  background-color: #283148;
+  border-color: var(--accent-hover);
+}
+
+.btn:focus {
+  border-color: var(--accent-hover);
+  background-color: #2b3550;
+}
+
+.btn:active {
+  background-color: var(--accent-active);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+}
+```
+
+- **Sintaxis:** `transition: <propiedad> <duración> [curva]` (acepta listas separadas por comas o `all`).
+- **Duraciones:** en milisegundos (`150ms`) o segundos (`0.15s`).
+- **Curvas (*easings*):** `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`.
+- **Propiedades interpolables:** colores (`background-color`, `color`, `border-color`), `opacity` y longitudes numéricas (`width`, `height`, `top`, `right`, `bottom`, `left`, `border-radius`, `padding-*`, `margin-*`). Una vez finalizada la transición, su coste por fotograma es **cero**.
+
+---
+
+## 4. Conectar la UI con Python (`UIProcess` y Data Binding)
+
+En Divyr, la forma idiomática de controlar una interfaz es crear una subclase de **`divyr.UIProcess`** (que hereda de `divyr.Process`).
+
+### Ciclo de vida automático con señales DIV
+
+Cuando llamas a `self.load_ui("assets/ui/hud.dui", z=-500)` dentro de un `UIProcess`, el documento queda vinculado al proceso y obedece automáticamente todas las señales DIV:
+
+- **`S_SLEEP` / `S_SLEEP_TREE`:** oculta el documento UI y desactiva su entrada.
+- **`S_FREEZE` / `S_FREEZE_TREE`:** mantiene el documento visible en pantalla, pero deja de procesar clics/teclas hasta recibir `S_WAKEUP`.
+- **`S_KILL` / `S_KILL_TREE` o fin de `main()`:** ejecuta `on_kill()` y descarga el documento UI automáticamente, evitando pantallas fantasma al cambiar de escena.
+
+### Data Binding reactivo (`self.ui.bind(STATE)`)
+
+En vez de actualizar manualmente decenas de etiquetas cada fotograma, pasa un `dataclass`, objeto o `dict` a `self.ui.bind(STATE)`. El motor evalúa las expresiones `{{ hp }}`, `{{ score:06d }}` y atributos enlazados (`value="{{ hp }}" max="{{ max_hp }}"`) únicamente cuando cambia el valor:
+
+```python
+from dataclasses import dataclass
+
+@dataclass
+class GameState:
+    hp: int = 80
+    max_hp: int = 100
+    lives: int = 3
+    score: int = 0
+    player_name: str = "NOVA-7"
+    speed_pct: int = 100
+    difficulty: str = "Normal"
+    paused: bool = False
+
+STATE = GameState()
+```
+
+Al hacer `STATE.score += 100`, `<label>SCORE {{ score:06d }}</label>` se actualiza sola a `SCORE 000100` en el siguiente fotograma.
+
+### Eventos estilo doble: Callbacks vs Polling DIV
+
+Divyr soporta **dos estilos de manejo de eventos**, y puedes combinarlos libremente en el mismo controlador:
+
+<Tabs>
+  <TabItem label="Callbacks (.on)">
+    Ideal para cambios de widgets con valor (`<input>`, `<slider>`) o acciones encapsuladas. El callback recibe un `UIEvent` con `ev.type`, `ev.target`, `ev.current_target` y `ev.stop_propagation()`:
+
+    ```python
+    input_name = self.ui.query("#input-name")
+    if input_name is not None:
+        def on_name_change(ev) -> None:
+            val = str(getattr(ev.target, "value", "") or "").strip()
+            STATE.player_name = val or "PILOT"
+
+        def on_name_submit(ev) -> None:
+            on_name_change(ev)
+            print(f"Piloto confirmado: {STATE.player_name}")
+
+        input_name.on("change", on_name_change)
+        input_name.on("submit", on_name_submit)
+
+    slider_speed = self.ui.query("#slider-speed")
+    if slider_speed is not None:
+        def on_speed_change(ev) -> None:
+            STATE.speed_pct = int(round(float(ev.target.value)))
+
+        slider_speed.on("change", on_speed_change)
+    ```
+  </TabItem>
+
+  <TabItem label="Polling DIV (yield frame)">
+    Perfecto dentro de tu bucle principal `while True: ... yield divyr.frame()`, al más puro estilo DIV:
+
+    ```python
+    while True:
+        if divyr.key_pressed("esc", ignore_ui=True) or self.ui.clicked("#btn-pause"):
+            self._set_paused(not STATE.paused)
+
+        if self.ui.clicked("#btn-resume"):
+            self._set_paused(False)
+
+        if self.ui.clicked("#btn-quit"):
+            divyr.exit_game()
+
+        # También puedes consultar el valor actual de cualquier widget directamente
+        current_speed = self.ui.value("#slider-speed")
+        yield divyr.frame()
+    ```
+  </TabItem>
+</Tabs>
+
+### Bloqueo de entrada (*Input Gating*) y `pointer-events`
+
+Un error clásico en juegos con interfaz es que hacer clic en el botón "Pausa" también dispare el arma del personaje que está debajo. Divyr resuelve esto automáticamente en dos capas:
+
+1. **En `.dcss`:** asigna `pointer-events: none;` al elemento raíz `ui` y a contenedores pasivos del HUD (`#hud-bar`), y `pointer-events: auto;` a los paneles interactivos (`#action-dock`, `.overlay`, `.btn`, `input`, `slider`, `.event-log`).
+2. **En Python:** las funciones `divyr.mouse_pressed()`, `divyr.mouse_buttons()`, `divyr.key()` y `divyr.key_pressed()` devuelven automáticamente `False` cuando la UI ha consumido el puntero o el teclado ese fotograma.
+   - Si necesitas saber explícitamente si la UI capturó la entrada, consulta `divyr.ui_wants_mouse()` o `divyr.ui_wants_keyboard()`.
+   - Si una tecla global (como `Escape` para abrir/cerrar pausa) debe funcionar **incluso** cuando un botón o input tiene el foco, pasa `ignore_ui=True`:
+
+```python
+if divyr.key_pressed("esc", ignore_ui=True):
+    self._set_paused(not STATE.paused)
+```
+
+### Navegación espacial por Teclado y Gamepad
+
+Todo elemento enfocable (`<button>`, `<input>`, `<slider>`, o cualquier nodo con `tabindex >= 0`) admite navegación completa sin ratón:
+
+- **`Tab` / `Shift+Tab`:** recorre los elementos enfocables en orden de `tabindex`.
+- **Flechas del teclado** (cuando no estás editando texto en un `<input>`) y **D-pad / stick izquierdo del mando**: saltan automáticamente al control más cercano en esa dirección.
+- **Sobreescritura direccional explícita:** usa `nav-up="#id"`, `nav-down="#id"`, `nav-left="#id"` y `nav-right="#id"` para diseñar ciclos exactos en menús y barras de herramientas.
+- **Confirmar / Cancelar:** `Enter`, `Space` o botón A del mando (`confirm`) activan el elemento enfocado; `Escape` o botón B (`cancel`) quitan el foco/cancelan.
+
+### Overlays HD con `coordinate_space="window"`
+
+Puedes combinar un HUD en espacio `"logical"` con un segundo documento en espacio `"window"` (por ejemplo, una insignia o menú en alta resolución sobre un juego retro):
+
+<Tabs>
+  <TabItem label="assets/ui/hd_banner.dui">
+    ```xml
+    <ui>
+      <link rel="stylesheet" href="hd_banner.dcss" />
+
+      <box id="hd-badge" class="hd-pill">
+        <label id="hd-label" class="hd-text">HD WINDOW UI • {{ player_name }} • {{ speed_pct }}%</label>
+      </box>
+    </ui>
+    ```
+  </TabItem>
+  <TabItem label="assets/ui/hd_banner.dcss">
+    ```css
+    :root {
+      --hd-bg: #0d1017d8;
+      --hd-border: #6366f1;
+      --hd-text: #e0e7ff;
+    }
+
+    ui {
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    #hd-badge {
+      position: absolute;
+      bottom: 14px;
+      right: 16px;
+      padding: 6px 14px;
+      background-color: var(--hd-bg);
+      border: 1px solid var(--hd-border);
+      border-radius: 12px;
+      pointer-events: none;
+    }
+
+    .hd-text {
+      font-size: 13px;
+      color: var(--hd-text);
+    }
+    ```
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="Limpia documentos secundarios en on_kill()">
+  El documento cargado con `self.load_ui(...)` se libera solo cuando muere tu `UIProcess`. Si cargas documentos adicionales con `divyr.load_ui(...)`, recuerda descargarlos en `on_kill()` usando `divyr.unload_ui(self.hd_banner)` y llamar a `super().on_kill()`.
+</Aside>
+
+### Ejemplo completo: Modal de Pausa + Ajustes en vivo
+
+Añade este bloque modal dentro de `<ui>` en `hud.dui` y conéctalo con un `UIProcess` que congela el árbol del mundo (`WorldRoot`) mediante `S_FREEZE_TREE` / `S_WAKEUP_TREE`:
+
+<figure class="divyr-shot">
+  <img src="/screenshots/game-ui-pause-modal.png" alt="Modal de Pausa y Ajustes de Divyr UI Demo con panel 9-slice, campo de texto input, slider de velocidad y botones con transiciones sobre la arena congelada" />
+  <figcaption>Modal de Pausa y Ajustes en acción (<code>examples/ui_demo</code>): panel 9-slice centrado, <code>&lt;input&gt;</code>, <code>&lt;slider&gt;</code> y botones con navegación espacial sobre el mundo congelado con <code>S_FREEZE_TREE</code>.</figcaption>
+</figure>
+
+```xml
+<!-- Modal de Pausa / Ajustes dentro de hud.dui -->
+<box id="pause-overlay" class="overlay hidden">
+  <box id="pause-panel" class="panel col gap-sm">
+    <label class="title">PAUSED • SETTINGS</label>
+    <label class="subtitle">9-Slice • Input • Slider • Spatial Nav • Transitions</label>
+
+    <box class="field col full-width">
+      <label class="field-label">Pilot Name</label>
+      <input id="input-name" type="text" placeholder="Enter callsign..." value="NOVA-7"
+             maxlength="16" tabindex="10" nav-down="#slider-speed" />
+    </box>
+
+    <box class="field col full-width">
+      <label id="speed-label" class="field-label">Orb Speed: {{ speed_pct }}%</label>
+      <slider id="slider-speed" min="20" max="200" step="10" value="100"
+              tabindex="11" nav-up="#input-name" nav-down="#btn-resume" />
+    </box>
+
+    <box class="col gap-sm full-width">
+      <button id="btn-resume" class="btn accent" tabindex="12"
+              nav-up="#slider-speed" nav-down="#btn-difficulty">Resume Game</button>
+      <button id="btn-difficulty" class="btn" tabindex="13"
+              nav-up="#btn-resume" nav-down="#btn-reset">Difficulty: {{ difficulty }}</button>
+      <button id="btn-reset" class="btn" tabindex="14"
+              nav-up="#btn-difficulty" nav-down="#btn-quit">Reset Demo</button>
+      <button id="btn-quit" class="btn danger" tabindex="15"
+              nav-up="#btn-reset" nav-down="#input-name">Quit</button>
+    </box>
+  </box>
+</box>
+```
+
+Y el controlador completo en `main.py`:
+
+```python
+import divyr
+
+DIFFICULTIES = ("Casual", "Normal", "Arcade")
+
+class HudController(divyr.UIProcess):
+    def __init__(self, world: divyr.Process) -> None:
+        super().__init__()
+        self.world = world
+        self.hd_banner: divyr.UIDocument | None = None
+
+    def on_kill(self) -> None:
+        if self.hd_banner is not None:
+            divyr.unload_ui(self.hd_banner)
+            self.hd_banner = None
+        super().on_kill()
+
+    def _sync_hp_style(self) -> None:
+        bar = self.ui.query("#hp-bar")
+        if bar is not None:
+            bar.toggle_class("low", STATE.hp <= 30)
+
+    def _set_paused(self, paused: bool) -> None:
+        STATE.paused = paused
+        divyr.signal(
+            self.world,
+            divyr.S_FREEZE_TREE if paused else divyr.S_WAKEUP_TREE,
+        )
+        overlay = self.ui.query("#pause-overlay")
+        if overlay is not None:
+            overlay.toggle_class("hidden", not paused)
+
+    def main(self):
+        # 1. Documento principal en espacio lógico
+        self.load_ui("assets/ui/hud.dui", z=-500, coordinate_space="logical")
+        self.ui.bind(STATE)
+        self._sync_hp_style()
+
+        # 2. Insignia secundaria HD en espacio nativo de ventana
+        self.hd_banner = divyr.load_ui(
+            "assets/ui/hd_banner.dui",
+            z=-2000,
+            visible=True,
+            coordinate_space="window",
+        )
+        self.hd_banner.bind(STATE)
+
+        # 3. Callbacks para widgets interactivos
+        if (inp := self.ui.query("#input-name")) is not None:
+            inp.on("change", lambda ev: setattr(STATE, "player_name", str(ev.target.value or "PILOT").strip() or "PILOT"))
+
+        if (sld := self.ui.query("#slider-speed")) is not None:
+            sld.on("change", lambda ev: setattr(STATE, "speed_pct", int(round(float(ev.target.value)))))
+
+        if (btn_diff := self.ui.query("#btn-difficulty")) is not None:
+            def next_diff(_ev) -> None:
+                idx = (DIFFICULTIES.index(STATE.difficulty) + 1) % len(DIFFICULTIES)
+                STATE.difficulty = DIFFICULTIES[idx]
+            btn_diff.on("click", next_diff)
+
+        # 4. Bucle DIV con polling limpio
+        while True:
+            if divyr.key_pressed("esc", ignore_ui=True) or self.ui.clicked("#btn-pause"):
+                self._set_paused(not STATE.paused)
+
+            if self.ui.clicked("#btn-resume"):
+                self._set_paused(False)
+
+            if self.ui.clicked("#btn-hd-toggle") and self.hd_banner is not None:
+                self.hd_banner.visible = not self.hd_banner.visible
+
+            if self.ui.clicked("#btn-quit"):
+                divyr.exit_game()
+
+            yield divyr.frame()
+```
+
+---
+
+## 5. Diseñar Visualmente en Divyr Studio (Visual UI Builder + Hot-Reload)
+
+No necesitas escribir cada regla Flexbox a ciegas. Al abrir cualquier archivo `.dui` en **Divyr Studio**, el editor `UiEditor` te ofrece tres modos sincronizados: **Visual Builder**, **Split Code** y **Code**.
+
+### Visual Builder de 3 paneles
+
+<figure class="divyr-shot">
+  <img src="/screenshots/ide-ui-builder.png" alt="Visual UI Builder de Divyr Studio mostrando los 3 paneles: Jerarquía y paleta de 8 widgets a la izquierda, Canvas interactivo Taffy en el centro e Inspector de estilos a la derecha" />
+  <figcaption>Modo <strong>Visual Builder</strong> en Divyr Studio: Jerarquía + Paleta de 8 widgets (izquierda), Canvas en vivo impulsado por Taffy (centro) e Inspector de propiedades y estilos (derecha).</figcaption>
+</figure>
+
+<Steps>
+1. **Panel Izquierdo — Jerarquía y Paleta de 8 Widgets**
+   Explora el árbol completo del documento `.dui`, selecciona cualquier nodo, reordena elementos o inserta nuevos widgets con un clic: `<box>`, `<label>`, `<button>`, `<image>`, `<progress>`, `<input>`, `<slider>` y `<scroll>`.
+
+2. **Panel Central — Canvas interactivo (`Edit` vs `Interact`)**
+   Calculado en tiempo real por el motor Flexbox **Taffy**:
+   - En modo **`Edit`**: haz clic directamente sobre cualquier elemento en el lienzo para seleccionarlo e inspeccionar su caja.
+   - En modo **`Interact`**: prueba tus estados `:hover`, `:active`, `:focus`, arrastra `<slider>` o desplaza `<scroll>` sin salir del editor.
+   - Usa la barra superior para cambiar entre presets de resolución (`Project`, `320x240`, `640x360`, `1280x720`, `1920x1080`), ajustar el zoom (`Fit`, `1x`, `2x`, `3x`) o activar el modo **Wireframe** para auditar márgenes y alineaciones.
+
+3. **Panel Derecho — Inspector de Propiedades, Flexbox, Colores y Sprites `.dfpg`**
+   Edita `id`, `class`, atributos específicos del widget (`min`/`max`/`step`, `placeholder`, `tabindex`, `nav-*`), dirección/alineación Flexbox, colores con selector visual, bordes y **selector de sprites `.dfpg`** con vista de 9-slice.
+   - Elige dónde guardar cada cambio de estilo con el conmutador **`[ Inline style | .dcss #id rule ]`**: escribe estilos rápidos en `style="..."` o actualiza automáticamente la regla `#mi-id { ... }` de tu archivo `.dcss` vinculado.
+   - Todos los cambios visuales se serializan de forma determinista y soportan deshacer con <kbd>Ctrl+Z</kbd>.
+</Steps>
+
+### Modo Split Code
+
+Cuando prefieres ajustar selectores complejos, variables `:root` o pseudo-clases directamente en código sin perder la referencia visual, cambia a **Split Code**:
+
+<figure class="divyr-shot">
+  <img src="/screenshots/ide-ui-split-preview.png" alt="Modo Split Code en Divyr Studio mostrando el editor de código .dui/.dcss con resaltado de sintaxis a la izquierda y la vista previa en vivo a la derecha" />
+  <figcaption>Modo <strong>Split Code</strong>: edita el <code>.dui</code> o <code>.dcss</code> con resaltado de sintaxis y diagnósticos instantáneos mientras compruebas el resultado a múltiples resoluciones.</figcaption>
+</figure>
+
+### Hot-Reload instantáneo (`Ctrl+S`) e inspección en vivo (`UI Tree`)
+
+Cuando ejecutas tu juego en modo **Debug** (<kbd>F6</kbd>) desde Divyr Studio (o mediante `divyr run . --debug-port 19890`), el editor se conecta al servidor IPC JSON-RPC 2.0 del motor:
+
+1. **Hot-Reload al guardar:** cada vez que pulsas <kbd>Ctrl+S</kbd> en un archivo `.dui` o `.dcss`, Divyr Studio envía automáticamente el comando IPC `reload_ui` al juego en ejecución. El motor recarga la interfaz, conserva tus enlaces `bind(STATE)` y muestra los cambios al instante sin perder tu partida.
+2. **Subpestaña `UI Tree` en el Live Debugger:** abre el panel **Live Debugger** y cambia de `Processes` a **`UI Tree`**. Verás todos los documentos cargados (tanto `"logical"` como `"window"`), sus rectángulos calculados (`rect`), el modelo de caja (`box_model`), los valores actuales (`value`, `scroll_offset`) y los `bindings` activos.
+   - Activa el resaltado en vivo (`highlight_ui_node`) para ver el contorno del widget seleccionado sobre la ventana real del juego.
+   - Inyecta propiedades de estilo al vuelo (`set_ui_inline_style`) para ajustar espaciados o colores mientras juegas.
+
+<figure class="divyr-shot">
+  <img src="/screenshots/ide-debugger-inspector.png" alt="Panel Live Debugger e Inspector de Divyr Studio mostrando telemetría en tiempo real, procesos activos e inspección del árbol UI" />
+  <figcaption>Live Debugger en Divyr Studio: telemetría con métricas <code>UI ms</code> y pestañas sincronizadas de <code>Processes</code> y <code>UI Tree</code>.</figcaption>
+</figure>
+
+---
+
+### Siguiente paso
+
+Ya dominas las interfaces declarativas de Divyr. En el último tutorial aprenderás a combinar todo en un juego completo con **Tilemaps y scroll parallax**, **efectos de sonido chiptune**, **gestión de escenas con señales DIV** y **exportación a ejecutables standalone y paquetes `.deb`**:
+
+👉 Continuar a [Tilemaps, Audio Retro y Exportación](/tutoriales/juego-completo-y-exportacion/)

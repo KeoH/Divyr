@@ -1,0 +1,152 @@
+name: CI
+
+on:
+  pull_request:
+  # release.yml runs it again on every push to main before release-please.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  engine:
+    name: Engine
+    runs-on: ubuntu-24.04
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-linux
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: engine/uv.lock
+
+      - name: Sync dependencies
+        run: uv sync --project engine --frozen
+
+      - name: Test with coverage
+        run: |
+          mkdir -p coverage-python
+          (cd engine && uv run pytest -v --cov=divyr --cov-branch --cov-report=json:../coverage-python/coverage.json --cov-report=html:../coverage-python/html)
+
+      - name: Smoke test demos (headless)
+        run: |
+          for demo in shmup_demo platformer_demo ui_demo platformer_25d_demo dungeon_3d_demo lumen_crypt_demo styx_arena_demo; do
+            echo "==> Smoke testing examples/${demo}"
+            uv run --project engine divyr run "examples/${demo}" --headless --max-frames 120
+          done
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-engine
+          path: coverage-python
+          if-no-files-found: ignore
+
+  ide:
+    name: IDE
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ide
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-linux
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ide
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Check with zero warnings
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo check --tests
+
+      - name: Test with coverage
+        run: cargo llvm-cov --no-report
+
+      - name: Coverage reports
+        run: |
+          out="$GITHUB_WORKSPACE/coverage-rust"
+          mkdir -p "$out"
+          cargo llvm-cov report --summary-only
+          cargo llvm-cov report --json --summary-only --output-path "$out/summary.json"
+          cargo llvm-cov report --lcov --output-path "$out/lcov.info"
+          cargo llvm-cov report --html --output-dir "$out"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-ide
+          path: coverage-rust
+          if-no-files-found: ignore
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: docs-site
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+
+      - run: npm ci
+
+      - name: Build documentation site
+        run: npm run build
+
+  coverage:
+    name: Coverage report
+    needs: [engine, ide]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: coverage
+
+      - name: Summarize
+        run: |
+          node .github/scripts/coverage-summary.mjs \
+            coverage/coverage-engine/coverage.json \
+            coverage/coverage-ide/summary.json > coverage-report.md
+          cat coverage-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # Fork PRs get a read-only token: they only see the job summary.
+      - uses: marocchino/sticky-pull-request-comment@v3
+        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork }}
+        with:
+          header: coverage
+          path: coverage-report.md

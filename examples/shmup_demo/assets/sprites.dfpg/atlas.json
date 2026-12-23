@@ -1,0 +1,130 @@
+{
+  "version": "1.0",
+  "name": "shmup_sprites",
+  "graphs": [
+    {
+      "id": 1,
+      "alias": "player",
+      "image": "player_ship.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 },
+        { "id": 1, "x": 8, "y": 1 },
+        { "id": 2, "x": 3, "y": 9 },
+        { "id": 3, "x": 12, "y": 9 }
+      ]
+    },
+    {
+      "id": 2,
+      "alias": "player_left",
+      "image": "player_left.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 },
+        { "id": 1, "x": 7, "y": 1 },
+        { "id": 2, "x": 3, "y": 9 },
+        { "id": 3, "x": 11, "y": 9 }
+      ]
+    },
+    {
+      "id": 3,
+      "alias": "player_right",
+      "image": "player_right.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 },
+        { "id": 1, "x": 9, "y": 1 },
+        { "id": 2, "x": 4, "y": 9 },
+        { "id": 3, "x": 12, "y": 9 }
+      ]
+    },
+    {
+      "id": 10,
+      "alias": "laser",
+      "image": "player_laser.png",
+      "control_points": [
+        { "id": 0, "x": 2, "y": 5 }
+      ]
+    },
+    {
+      "id": 20,
+      "alias": "enemy_scout",
+      "image": "enemy_scout.png",
+      "control_points": [
+        { "id": 0, "x": 7, "y": 7 },
+        { "id": 1, "x": 7, "y": 13 }
+      ]
+    },
+    {
+      "id": 21,
+      "alias": "enemy_heavy",
+      "image": "enemy_heavy.png",
+      "control_points": [
+        { "id": 0, "x": 11, "y": 9 },
+        { "id": 1, "x": 5, "y": 17 },
+        { "id": 2, "x": 16, "y": 17 }
+      ]
+    },
+    {
+      "id": 25,
+      "alias": "enemy_bullet",
+      "image": "enemy_bullet.png",
+      "control_points": [
+        { "id": 0, "x": 3, "y": 3 }
+      ]
+    },
+    {
+      "id": 30,
+      "alias": "exp1",
+      "image": "explosion_1.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 31,
+      "alias": "exp2",
+      "image": "explosion_2.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 32,
+      "alias": "exp3",
+      "image": "explosion_3.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 33,
+      "alias": "exp4",
+      "image": "explosion_4.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 }
+      ]
+    },
+    {
+      "id": 40,
+      "alias": "powerup",
+      "image": "powerup.png",
+      "control_points": [
+        { "id": 0, "x": 6, "y": 6 }
+      ]
+    },
+    {
+      "id": 50,
+      "alias": "star_small",
+      "image": "star_small.png",
+      "control_points": [
+        { "id": 0, "x": 1, "y": 1 }
+      ]
+    },
+    {
+      "id": 51,
+      "alias": "star_bright",
+      "image": "star_bright.png",
+      "control_points": [
+        { "id": 0, "x": 2, "y": 2 }
+      ]
+    }
+  ]
+}

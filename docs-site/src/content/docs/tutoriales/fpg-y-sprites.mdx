@@ -1,0 +1,724 @@
+---
+title: FPGs, Sprites y Puntos de Control
+description: Guía práctica y exhaustiva sobre librerías gráficas .dfpg, edición de sprites en Divyr Studio, puntos de control con get_point(), convención Z de DIV, renderizado GPU con Raylib, sprites 2.5D en mundo 3D y colisiones pixel-perfect con AlphaMask.
+---
+
+import { Steps, Aside, Tabs, TabItem, FileTree, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr v0.6.0" variant="tip" /> <Badge text="Tutorial práctico" variant="note" />
+
+En **Divyr**, el sistema gráfico hereda una de las ideas más productivas del clásico **DIV Games Studio**: en lugar de dispersar decenas de archivos sueltos y rutas rígidas por todo tu código, agrupas tus sprites, hojas de animación, metadatos de escalado y **puntos de anclaje** en librerías autocontenidas llamadas **FPG** (`.dfpg`).
+
+En este tutorial aprenderás de principio a fin cómo diseñar, organizar y exprimir al máximo las librerías `.dfpg`, trabajar con los editores integrados de **Divyr Studio**, dominar la convención clásica de profundidad `z`, entender cómo el renderizado GPU de **Raylib** (`draw_texture_pro`) y las máscaras `AlphaMask` mantienen 60 FPS fluidos, y reutilizar tus mismos sprites `.dfpg` dentro de escenarios 3D en modo **2.5D**.
+
+---
+
+## 1. ¿Qué es una librería `.dfpg`?
+
+En el DIV Games Studio original de los años 90, un archivo `.FPG` (*File of Packed Graphics*) era un contenedor binario que reunía todos los gráficos de una escena bajo identificadores numéricos (`1`, `2`, `3`...), cada uno con sus propios **puntos de control** (*control points*).
+
+Divyr conserva intacta esa ergonomía, pero reemplaza el contenedor binario opaco por una **carpeta moderna amigable con Git y editores externos**: una librería `.dfpg/` compuesta por un manifiesto JSON (`atlas.json`) y una o varias imágenes PNG.
+
+### Estructura en disco
+
+<FileTree>
+- mi_juego/
+  - divyr.toml
+  - main.py
+  - assets/
+    - sprites.dfpg/
+      - **atlas.json** Manifiesto de gráficos, alias, recortes y puntos de control
+      - player_ship.png
+      - player_left.png
+      - player_right.png
+      - enemies_sheet.png Hoja de sprites (spritesheet) recortable con `rect`
+      - panel_9slice.png Gráfico UI con metadatos `nine_slice`
+</FileTree>
+
+### Anatomía de `atlas.json`
+
+Cada carpeta `.dfpg/` contiene un archivo `atlas.json` que sigue el contrato oficial definido en `docs/SPEC.md`. Veamos un ejemplo real que combina sprites individuales, recorte de *spritesheet*, puntos de control y metadatos `nine_slice`:
+
+```json title="assets/sprites.dfpg/atlas.json"
+{
+  "version": "1.0",
+  "name": "shmup_sprites",
+  "graphs": [
+    {
+      "id": 1,
+      "alias": "player",
+      "image": "player_ship.png",
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 },
+        { "id": 1, "x": 8, "y": 1 },
+        { "id": 2, "x": 3, "y": 9 },
+        { "id": 3, "x": 12, "y": 9 }
+      ]
+    },
+    {
+      "id": 20,
+      "alias": "enemy_scout",
+      "image": "enemies_sheet.png",
+      "rect": [0, 0, 16, 16],
+      "control_points": [
+        { "id": 0, "x": 8, "y": 8 },
+        { "id": 1, "x": 8, "y": 15 }
+      ]
+    },
+    {
+      "id": 60,
+      "alias": "panel_ui",
+      "image": "panel_9slice.png",
+      "nine_slice": [8, 8, 8, 8]
+    }
+  ]
+}
+```
+
+Cada entrada dentro de `graphs` admite los siguientes campos:
+
+| Campo | Tipo | Obligatorio | Descripción |
+| :--- | :--- | :---: | :--- |
+| `id` | `int` (`>= 1`) | Sí | Identificador numérico único dentro del FPG. El valor `0` está reservado para «sin gráfico / invisible». |
+| `alias` | `string \| null` | No | Nombre único y legible para referenciar el sprite por cadena (`"player"`). |
+| `image` | `string` | Sí | Ruta POSIX relativa al PNG dentro de la carpeta `.dfpg/`. Si varios gráficos comparten el mismo `image`, el motor carga el PNG en memoria **una sola vez**. |
+| `rect` | `[x, y, w, h] \| null` | No | Sub-rectángulo en píxeles para recortar un fotograma de un *spritesheet*. Si se omite o es `null`, se usa el PNG completo. |
+| `control_points` | `ControlPoint[]` | No | Lista de objetos `{ "id": int, "x": int, "y": int }` en coordenadas locales del sprite (esquina superior izquierda = `(0, 0)`). |
+| `nine_slice` | `[top, right, bottom, left] \| null` | No | Márgenes en píxeles para escalado 9-slice en el [Sistema de UI Declarativo](/tutoriales/crear-uis-dui-dcss/) (`background-image: fpg(...)` o `<image>`). |
+
+### Buscar por ID numérico vs. alias y resolución con `resolve_fpg()`
+
+Cuando cargas un FPG con `divyr.load_fpg("assets/sprites.dfpg")`, Divyr lo registra automáticamente en el **registro global de FPGs**:
+
+- El **primer** FPG cargado se convierte en el **FPG por defecto**. Si un `Process` deja `self.fpg = None`, usará automáticamente ese FPG por defecto.
+- Cada FPG cargado recibe un `fpg.id` entero secuencial (`1`, `2`, `3`...) y conserva su `fpg.name` (el campo `name` de `atlas.json` o el nombre de la carpeta).
+
+A la hora de elegir un gráfico dentro de un FPG, puedes usar **ID numérico** o **alias**:
+
+<Tabs>
+  <TabItem label="Por alias (recomendado)">
+
+```python
+import divyr
+
+fpg = divyr.load_fpg("assets/sprites.dfpg")
+
+# Más legible y resistente a reorganizaciones de IDs
+self.fpg = fpg
+self.graph = "player"
+
+# También puedes consultar metadatos del SpriteEntry directamente
+entry = fpg.get("player")  # o fpg["player"]
+print(entry.id, entry.width, entry.height)
+```
+
+  </TabItem>
+  <TabItem label="Por ID numérico (estilo clásico)">
+
+```python
+import divyr
+
+fpg = divyr.load_fpg("assets/sprites.dfpg")
+
+# Ideal para secuencias numéricas consecutivas (p. ej. explosiones 30..33)
+self.fpg = fpg
+self.graph = 1
+
+# Iterar fotogramas por aritmética entera
+for gid in range(30, 34):
+    self.graph = gid
+    yield divyr.frame(200)
+```
+
+  </TabItem>
+  <TabItem label="Resolver FPGs con resolve_fpg()">
+
+```python
+import divyr
+
+# Carga dos librerías al inicio del juego
+sprites_fpg = divyr.load_fpg("assets/sprites.dfpg")  # id=1, name="shmup_sprites" (defecto)
+ui_fpg = divyr.load_fpg("assets/ui_sprites.dfpg")    # id=2, name="ui_sprites"
+
+# resolve_fpg() acepta múltiples formatos en tiempo de ejecución:
+divyr.resolve_fpg(None)                  # -> sprites_fpg (FPG por defecto)
+divyr.resolve_fpg(2)                     # -> ui_fpg (por ID numérico)
+divyr.resolve_fpg("ui_sprites")          # -> ui_fpg (por campo "name" o stem)
+divyr.resolve_fpg("ui_sprites.dfpg")     # -> ui_fpg (por nombre de carpeta)
+divyr.resolve_fpg(sprites_fpg)           # -> sprites_fpg (paso directo)
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="tip" title="¿Y si quieres generar sprites por código?">
+Para prototipos rápidos o partículas procedurales existe `divyr.create_fpg("fx")` junto con `fpg.add_surface(graph_id, surface, alias=..., control_points=..., nine_slice=...)`. El FPG resultante funciona exactamente igual que uno cargado desde disco y también entra en el registro global de `resolve_fpg()`.
+</Aside>
+
+---
+
+## 2. Crear y organizar un FPG en Divyr Studio
+
+No hace falta editar `atlas.json` a mano: **Divyr Studio** incluye un **Editor FPG** visual y un **Editor de Pixel Art** integrados que mantienen el manifiesto y los PNGs sincronizados automáticamente.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-fpg-editor.png"
+    alt="Editor FPG de Divyr Studio mostrando la lista de gráficos de sprites.dfpg, el lienzo con zoom y los puntos de control sobre la nave"
+  />
+  <figcaption>
+    El <strong>Editor FPG</strong> de <code>divyr-studio</code> abierto sobre <code>examples/shmup_demo/assets/sprites.dfpg</code>: lista de gráficos a la izquierda, lienzo interactivo con puntos de control en el centro y propiedades a la derecha.
+  </figcaption>
+</figure>
+
+<Steps>
+
+1. **Crea o abre tu carpeta `.dfpg`**
+
+   Desde el **Project Explorer** de `divyr-studio`, abre un archivo `.dfpg` existente (marcado con la insignia `[FPG]`) o crea una nueva librería dentro de `assets/` (por ejemplo `assets/sprites.dfpg`).
+
+2. **Importa imágenes PNG o recorta un *spritesheet***
+
+   Pulsa el botón para añadir gráficos e importa tus archivos PNG. Si trabajas con una hoja de sprites (*spritesheet*), selecciona la imagen base y define el rectángulo `rect: [x, y, w, h]` para extraer cada fotograma sin duplicar archivos PNG en disco.
+
+3. **Organiza IDs por rangos y asigna alias claros**
+
+   Una práctica muy limpia heredada de DIV es reservar bloques numéricos coherentes por categoría, combinándolos siempre con un `alias` descriptivo:
+   - `1–9`: jugador (`player`, `player_left`, `player_right`)
+   - `10–19`: proyectiles (`laser`, `missile`)
+   - `20–29`: enemigos (`enemy_scout`, `enemy_heavy`, `enemy_bullet`)
+   - `30–39`: efectos y explosiones (`exp1`..`exp4`)
+   - `40–59`: objetos, coleccionables y fondo (`powerup`, `star_small`, `star_bright`)
+   - `60+`: piezas de interfaz y paneles `nine_slice`
+
+4. **Dibuja o retoca sprites con el Editor de Pixel Art**
+
+   Haz doble clic en cualquier PNG del proyecto (o crea uno nuevo dentro de tu `.dfpg`) para abrirlo en el **Editor de Pixel Art** integrado. Dispones de zoom con cuadrícula de píxeles, lápiz, goma, cubo de relleno, línea, rectángulo, cuentagotas, paleta de colores e historial *Undo/Redo* completo.
+
+5. **Configura `nine_slice` para gráficos de interfaz (opcional)**
+
+   Si un gráfico representa un panel, botón o marco de diálogo que se va a estirar en pantalla, rellena sus 4 márgenes `nine_slice` (`[top, right, bottom, left]`, por ejemplo `[8, 8, 8, 8]`). Así las esquinas mantendrán su nitidez pixel-art exacta al usarse en `.dui`/`.dcss`, mientras que únicamente los bordes y el centro se estiran.
+
+6. **Guarda (`Ctrl+S`)**
+
+   Al guardar, el IDE serializa `atlas.json` respetando exactamente el esquema de Divyr para que el motor pueda cargarlo inmediatamente al pulsar **Play**.
+
+</Steps>
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-pixel-art-editor.png"
+    alt="Editor de Pixel Art de Divyr Studio con lienzo de píxeles ampliado, cuadrícula, paleta de colores y herramientas de dibujo"
+  />
+  <figcaption>
+    El <strong>Editor de Pixel Art</strong> integrado permite crear y retocar sprites PNG directamente dentro de tus carpetas <code>.dfpg</code> sin salir de <code>divyr-studio</code>.
+  </figcaption>
+</figure>
+
+---
+
+## 3. Puntos de Control (`control_points`) y `get_point()`
+
+Imagina una nave espacial que gira `37°`, escala al `130%` y además tiene tres cañones: uno en el morro y dos en las alas. Calcular a mano dónde nace cada láser implicaría trigonometría manual que además tendrías que reescribir cada vez que el artista cambie el tamaño del sprite en 2 píxeles.
+
+Los **puntos de control** resuelven este problema de raíz:
+
+- **Punto `0` (`center` / pivote):** es el origen del sprite. Cuando colocas un proceso en `(self.x, self.y)`, Divyr alinea exactamente el punto `0` de su gráfico con `(self.x, self.y)`. Si no defines el punto `0`, el motor asume automáticamente el centro geométrico `(width // 2, height // 2)`.
+- **Puntos `1..N` (anclajes personalizados):** posiciones exactas dentro del sprite en píxeles locales — como el morro del arma (`muzzle`), los pies (`feet`), la cabeza (`head`) o la mano (`hand`).
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/game-fpg-control-points.png"
+    alt="Lámina visual mostrando sprites reales de Divyr con sus puntos de control marcados con crucetas y un panel con rejilla nine_slice de 8 píxeles"
+  />
+  <figcaption>
+    Sprites reales de los ejemplos de Divyr con sus <code>control_points</code> (punto <code>0</code> como pivote central y puntos <code>1..3</code> para cañones y anclajes) junto a un panel <code>nine_slice: [8, 8, 8, 8]</code>.
+  </figcaption>
+</figure>
+
+### Convención semántica recomendada con `IntEnum`
+
+En la API de Divyr, `control_points` usa **IDs enteros** (`0`, `1`, `2`...) y `Process.get_point(point_id: int)` recibe un entero. Para que tu código sea igual de legible que si consultaras nombres (`center`, `muzzle`, `feet`, `hand`), define un `IntEnum` de constantes de puntos de control:
+
+```python
+from enum import IntEnum
+
+class ShipCP(IntEnum):
+    CENTER = 0      # Pivote del sprite
+    MUZZLE = 1      # Cañón central en el morro
+    WING_LEFT = 2   # Cañón ala izquierda
+    WING_RIGHT = 3  # Cañón ala derecha
+
+class HeroCP(IntEnum):
+    CENTER = 0      # Pivote del personaje
+    FEET = 1        # Base de los pies (detección de suelo)
+    HEAD = 2        # Parte superior (detección de techo)
+    HAND = 3        # Mano / punto de anclaje del arma
+```
+
+Al ser un `IntEnum`, `ShipCP.MUZZLE` **es un `int`** (`1`), por lo que puedes pasarlo directamente a `self.get_point(ShipCP.MUZZLE)` sin ninguna conversión extra.
+
+### Rotación, escalado y espejado incluidos automáticamente
+
+Cuando llamas a `px, py = self.get_point(point_id)`, el motor realiza exactamente la misma cadena de transformaciones que el renderizador (`engine/divyr/process.py`):
+
+1. Calcula el desplazamiento local `(dx, dy)` respecto al pivote `control_point(0)`.
+2. Aplica el espejado si `self.flags` tiene `FLAG_FLIP_H` (invierte `dx`) o `FLAG_FLIP_V` (invierte `dy`).
+3. Escala `(dx, dy)` por `self.size / 100.0`.
+4. Rota el vector según `self.angle` (en grados, sentido **antihorario** en pantalla, coincidiendo exactamente con el renderizado GPU de Raylib).
+5. Suma `(self.x, self.y)` y devuelve las coordenadas finales `(px, py)` en el mismo espacio (pantalla o mundo de `Scroll`) que el proceso.
+
+### Ejemplo práctico: torreta giratoria con escala dinámica
+
+Este ejemplo completo demuestra cómo `get_point(ShipCP.MUZZLE)` sigue fielmente la boca del cañón aunque la torreta rote 360°, cambie de tamaño o se voltee horizontalmente:
+
+```python title="Ejemplo: disparo preciso desde get_point() con rotación y escala"
+import math
+from enum import IntEnum
+from divyr import Process, frame, key, key_pressed, load_fpg, run
+
+
+class TurretCP(IntEnum):
+    CENTER = 0
+    MUZZLE = 1
+
+
+class PlasmaBolt(Process):
+    def __init__(self, x: float, y: float, angle: float) -> None:
+        self.graph = "laser"
+        self.x = x
+        self.y = y
+        self.z = -10
+        self.angle = angle
+        self.speed = 6.0
+
+    def main(self):
+        # advance() mueve (x, y) a lo largo de self.angle (grados antihorarios desde +X)
+        for _ in range(90):
+            self.advance(self.speed)
+            yield frame()
+
+
+class RotatingTurret(Process):
+    def __init__(self, x: float, y: float) -> None:
+        self.graph = "player"
+        self.x = x
+        self.y = y
+        self.z = 0
+        self.size = 125.0  # 125% de escala: get_point() lo compensa automáticamente
+        self.cooldown = 0
+
+    def main(self):
+        while True:
+            if key("left"):
+                self.angle = (self.angle + 3.0) % 360.0
+            if key("right"):
+                self.angle = (self.angle - 3.0) % 360.0
+            if key("up"):
+                self.size = min(200.0, self.size + 1.5)
+            if key("down"):
+                self.size = max(50.0, self.size - 1.5)
+
+            if self.cooldown > 0:
+                self.cooldown -= 1
+
+            if key_pressed("space") and self.cooldown == 0:
+                # Obtiene la posición exacta del morro ya rotada y escalada
+                mx, my = self.get_point(TurretCP.MUZZLE)
+                # La nave apunta hacia arriba (-Y = 90° respecto a +X)
+                PlasmaBolt(mx, my, angle=self.angle + 90.0)
+                self.cooldown = 10
+
+            yield frame()
+```
+
+<Aside type="note" title="¿Qué ocurre si pides un punto de control que no existe?">
+Si un gráfico no define el punto de control solicitado (por ejemplo pides `get_point(3)` en un sprite que solo tiene punto `0` y `1`), `SpriteEntry.get_control_point()` hace un *fallback* seguro al punto `0` (el pivote), devolviendo `(self.x, self.y)` sin lanzar excepciones.
+</Aside>
+
+---
+
+## 4. Renderizado de Sprites en un `Process`
+
+Cada `divyr.Process` vivo (`ALIVE` o `FROZEN`) que tenga un `graph` válido se dibuja automáticamente en cada fotograma sin que tengas que escribir ningún bucle de renderizado manual. Solo modificas sus atributos de instancia:
+
+| Atributo | Tipo y valor por defecto | Efecto en el renderizado |
+| :--- | :--- | :--- |
+| `fpg` | `Fpg \| int \| None` (`None`) | Librería `.dfpg` a usar (equivalente moderno del atributo `file` del DIV clásico). Si es `None`, usa el primer FPG cargado. |
+| `graph` | `int \| str \| None` (`None`) | ID (`>= 1`) o `alias` del sprite dentro de `fpg`. Con `0` o `None` el proceso es lógico/invisible. |
+| `x`, `y` | `float` (`0.0`, `0.0`) | Posición del pivote (punto de control `0`) en píxeles de pantalla o de mundo (si usa `scroll_id`). |
+| `z` | `int` (`0`) | Profundidad de dibujado (**mayor `z` = más atrás**, **menor `z` = más delante**). |
+| `angle` | `float` (`0.0`) | Rotación en grados (sentido antihorario en pantalla). |
+| `size` | `float` (`100.0`) | Escala porcentual (`100.0` = tamaño original, `200.0` = doble, `50.0` = mitad). |
+| `flags` | `int` (`FLAG_NONE`) | Espejado por máscara de bits: `FLAG_NONE` (`0`), `FLAG_FLIP_H` (`1`), `FLAG_FLIP_V` (`2`), `FLAG_FLIP_HV` (`3`). |
+| `alpha` | `int` (`255`) | Opacidad de `0` (transparente) a `255` (opaco). |
+| `region` | `int` (`0`) | Región de recorte (*clipping*) creada con `define_region()` (`0` = pantalla completa). |
+| `scroll_id` | `int \| None` (`None`) | Plano de `Scroll` al que pertenece el proceso. Si es `None`, sus coordenadas son fijas en pantalla. |
+
+<Aside type="note" title="Nota para veteranos de DIV Games Studio: file → fpg">
+En DIV clásico el atributo de librería gráfica se llamaba `file`. En Python `file` era un nombre reservado histórico y demasiado ambiguo, por lo que en Divyr el atributo se llama **`self.fpg`**. Además puedes asignarle directamente el objeto `Fpg` devuelto por `load_fpg()` o su ID numérico entero.
+</Aside>
+
+### La convención Z clásica de DIV
+
+Uno de los detalles más importantes al trabajar en Divyr es recordar siempre el orden del eje **`z`**:
+
+<Aside type="caution" title="Regla de oro del eje Z en Divyr">
+**Mayor `z` se dibuja MÁS ATRÁS** (fondo). **Menor `z` se dibuja MÁS DELANTE** (primer plano y HUD). En caso de empate de `z`, los procesos se ordenan de forma determinista por su `id`.
+</Aside>
+
+```text
+  FONDO (se dibuja primero)                          PRIMER PLANO (se dibuja al final)
+  ───────────────────────────────────────────────────────────────────────────────────►
+  z = 100        z = 90        z = 0       z = -2       z = -20      z = -500     z = -1000    z = -1500
+  Estrellas      Estrellas     Enemigos    Jugador      Explosiones  UI HUD       Textos       Modales UI
+  lejanas        cercanas      y tiles     y balas      y efectos    (.dui)       write()      (.dui)
+```
+
+Fíjate en cómo `examples/shmup_demo/main.py` aprovecha esta escala con total claridad:
+- Estrellas lejanas: `z = 100`
+- Estrellas rápidas: `z = 90`
+- Enemigos pesados: `z = 2`, scouts: `z = 0`
+- Nave del jugador: `z = -2`, power-ups: `z = -5`, balas enemigas: `z = -8`, láseres del jugador: `z = -10`
+- Explosiones: `z = -20`
+- Textos dinámicos `write()`: `z = -1000` por defecto (siempre visibles sobre la acción)
+
+### Espejado con `flags`
+
+Para voltear sprites sin duplicar PNGs (por ejemplo, hacer que un personaje mire a izquierda o derecha), combina las constantes exportadas por `divyr`:
+
+```python
+from divyr import FLAG_NONE, FLAG_FLIP_H, FLAG_FLIP_V, FLAG_FLIP_HV
+
+# Mirando a la derecha (original)
+self.flags = FLAG_NONE
+
+# Mirando a la izquierda (espejado horizontal)
+self.flags = FLAG_FLIP_H
+
+# Invertido verticalmente (p. ej. techo o reflejo en el agua)
+self.flags = FLAG_FLIP_V
+
+# Volteado en ambos ejes (equivalente a FLAG_FLIP_H | FLAG_FLIP_V)
+self.flags = FLAG_FLIP_HV
+```
+
+### Renderizado GPU en Raylib (`draw_texture_pro`) y caché de `AlphaMask`
+
+En Divyr v0.6.0 el dibujado 2D corre directamente en **GPU mediante Raylib (`draw_texture_pro`)**:
+
+- Cada PNG del `.dfpg` se carga en CPU como un `divyr.Surface` (respaldado por Pillow) y se sube de forma perezosa a VRAM como textura OpenGL la primera vez que se dibuja.
+- Rotar (`angle`), escalar (`size`), espejar (`flags`) y modular opacidad (`alpha`) ocurren **en GPU a coste prácticamente nulo** sobre un `RenderTexture2D` a resolución lógica que luego se escala con nitidez pixel-art a la ventana.
+- Para las **colisiones pixel-perfect** y para el `HeadlessBackend` (100 % CPU sin ventana), el motor mantiene una caché LRU interna (`TransformCache`, `maxsize = 2048` entradas) indexada por:
+
+```text
+(fpg_id, graph_id, round(angle % 360.0, 1), round(max(1.0, size), 1), flags & 3)
+```
+
+Conocer este mecanismo te ayuda a exprimir aún más rendimiento:
+
+1. **Deja que `self.angle`, `self.size` y `self.flags` trabajen nativamente:** en GPU no tienen penalización por fotograma, y para colisiones `AlphaMask` la caché reutiliza automáticamente la máscara transformada.
+2. **Cuantiza ángulos en entidades masivas colisionables:** si tienes 60 proyectiles girando que llaman a `self.collision()`, usar incrementos limpios como `self.angle = (self.angle + 8) % 360` (como hace `EnemyBullet` en `shmup_demo`) hace que compartan solo 45 entradas en `TransformCache`.
+3. **Usa `divyr.Surface` para gráficos procedimentales:** `create_fpg()` + `add_surface()` aceptan `divyr.Surface((w, h))` sin depender de ninguna librería externa de ventanas, por lo que funcionan igual en Raylib y en tests `--headless`.
+
+### Usar sprites `.dfpg` en escenarios 3D (Modo 2.5D)
+
+Tus librerías `.dfpg` no están limitadas a juegos 2D: cualquier `Process3D` puede mostrar un gráfico de un `.dfpg` directamente dentro de una escena 3D compartiendo el mismo **Z-buffer** que los modelos `.glb`:
+
+```python
+class Heroe25D(Process3D):
+    def __init__(self):
+        super().__init__(
+            x=0.0, y=1.0, z=0.0,
+            fpg=SPRITES,
+            graph="hero_idle",
+            sprite_mode="quad_upright",  # También: "billboard" o "cylindrical"
+            pixels_per_unit=14.0,
+            blob_shadow=True,            # Sombra proyectada en el suelo 3D
+            blob_shadow_radius=0.42,
+        )
+```
+
+- **`"quad_upright"`**: plano 3D vertical perfecto para plataformas 2.5D (como `examples/platformer_25d_demo`), con shader automático `alpha_cutout.fs` para que los píxeles transparentes no tapen objetos detrás.
+- **`"billboard"`**: orientado siempre hacia la cámara en todos los ejes (ideal para partículas, iconos o *boomer shooters* estilo Modo 8).
+- **`"cylindrical"`**: rota solo alrededor del eje vertical `+Y` mirando hacia la cámara.
+
+Puedes ver este flujo completo en el tutorial [**Plataformas 2.5D (Escenario 3D + Sprites 2D)**](/tutoriales/plataformas-25d/).
+
+---
+
+## 5. Animaciones por fotogramas y Colisiones Pixel-Perfect
+
+### Dos patrones limpios para animar sprites
+
+Dependiendo de si un proceso tiene una vida lineal (una explosión, un destello) o un ciclo continuo (un personaje, una moneda), en Divyr tienes dos enfoques muy idiomáticos:
+
+<Tabs>
+  <TabItem label="Animación lineal con yield frame(200)">
+
+Ideal para efectos de un solo uso (*one-shot*) que mueren al terminar. Fíjate en la `Explosion` real de `examples/shmup_demo/main.py`:
+
+```python
+from divyr import Process, frame
+
+
+class Explosion(Process):
+    """Animación de 4 fotogramas; muere automáticamente al terminar main()."""
+
+    def __init__(self, x: float, y: float, scale: float = 100.0) -> None:
+        self.x = x
+        self.y = y
+        self.z = -20
+        self.size = scale
+
+    def main(self):
+        for alias in ("exp1", "exp2", "exp3", "exp4"):
+            self.graph = alias
+            # yield frame(200) salta 1 fotograma lógico (2 frames por llamada)
+            yield frame(200)
+            yield frame(200)
+        # Al llegar al final de main(), el proceso pasa a DEAD automáticamente
+```
+
+  </TabItem>
+  <TabItem label="Animador reutilizable por FPS">
+
+Ideal para entidades que cambian de animación dinámicamente sin acoplar su lógica a un contador manual:
+
+```python
+class FrameAnimator:
+    """Helper ligero para reproducir secuencias de alias/IDs a FPS arbitrarios."""
+
+    def __init__(self, frames: tuple[str | int, ...], fps: float = 10.0, loop: bool = True) -> None:
+        self.frames = frames
+        self.fps = fps
+        self.loop = loop
+        self.timer = 0.0
+        self.index = 0
+        self.finished = False
+
+    def step(self, dt: float = 1.0 / 60.0) -> str | int:
+        if not self.finished and len(self.frames) > 1:
+            self.timer += dt
+            frame_dur = 1.0 / max(0.1, self.fps)
+            while self.timer >= frame_dur:
+                self.timer -= frame_dur
+                if self.index + 1 < len(self.frames):
+                    self.index += 1
+                elif self.loop:
+                    self.index = 0
+                else:
+                    self.finished = True
+                    break
+        return self.frames[self.index]
+```
+
+  </TabItem>
+</Tabs>
+
+### Cómo funciona `collision()` bajo el capó
+
+En Divyr las colisiones entre procesos son **exactas al píxel** (*pixel-perfect*) pero mantienen un rendimiento excelente gracias a un diseño en dos fases (`engine/divyr/collision.py`):
+
+1. **Broad-phase (Rejilla espacial / *Spatial Hash Grid*):** todos los procesos colisionables (`ALIVE` o `FROZEN`) se indexan en celdas de `64×64` píxeles. Solo se comparan procesos cuyas celdas se solapan, evitando el coste cuadrático `O(N²)`.
+2. **Narrow-phase (Máscara de píxeles `AlphaMask`):** si los rectángulos envolventes (`divyr.Rect`) se cruzan, el motor compara sus `AlphaMask` (máscaras de bits empaquetadas por filas en CPU generadas desde el canal alfa de cada sprite ya rotado, escalado y espejado en `TransformCache`). Los píxeles transparentes **nunca** provocan falsos impactos.
+
+Puedes invocar `collision()` de tres formas:
+- `self.collision(Enemy)`: contra cualquier instancia de la clase `Enemy` (o subclases como `EnemyScout` y `EnemyHeavy`).
+- `self.collision(instancia_concreta)`: contra un proceso específico.
+- `self.collision(None)`: contra cualquier otro proceso vivo con gráfico.
+
+### Ejemplo completo: nave con 3 cañones, enemigos y colisiones exactas
+
+Este ejemplo está basado directamente en `examples/shmup_demo/main.py` y muestra en acción el flujo completo: carga única de `.dfpg`, disparo desde los puntos de control `1`, `2` y `3`, animaciones de explosión y detección pixel-perfect con `self.collision()`.
+
+<figure class="divyr-shot divyr-pixel-shot">
+  <img
+    src="/screenshots/game-shmup-action.png"
+    alt="Captura real de Star Vanguard (examples/shmup_demo) mostrando la nave del jugador disparando láseres desde sus puntos de control contra oleadas de enemigos sobre un fondo de estrellas"
+  />
+  <figcaption>
+    <code>examples/shmup_demo</code> en ejecución: nave con inclinación lateral (<code>player_left</code>/<code>player_right</code>), láseres disparados desde <code>get_point(1/2/3)</code>, enemigos en onda senoidal y colisiones pixel-perfect.
+  </figcaption>
+</figure>
+
+```python title="Ejemplo completo basado en examples/shmup_demo/main.py"
+import math
+import random
+from enum import IntEnum
+from divyr import (
+    Fpg,
+    Process,
+    S_KILL,
+    frame,
+    key,
+    load_fpg,
+    run,
+    set_clear_color,
+    signal,
+    write,
+)
+
+WIDTH, HEIGHT = 320, 240
+SCORE = 0
+SPRITES: Fpg | None = None
+
+
+class ShipCP(IntEnum):
+    CENTER = 0
+    NOSE_GUN = 1
+    LEFT_WING = 2
+    RIGHT_WING = 3
+
+
+class Explosion(Process):
+    def __init__(self, x: float, y: float) -> None:
+        self.fpg = SPRITES
+        self.x, self.y = x, y
+        self.z = -20
+        self.angle = random.choice((0, 90, 180, 270))
+
+    def main(self):
+        for frame_alias in ("exp1", "exp2", "exp3", "exp4"):
+            self.graph = frame_alias
+            yield frame(200)
+            yield frame(200)
+
+
+class PlayerLaser(Process):
+    def __init__(self, x: float, y: float, vx: float = 0.0, vy: float = -6.5) -> None:
+        self.fpg = SPRITES
+        self.graph = "laser"
+        self.x, self.y = x, y
+        self.z = -10
+        self.vx, self.vy = vx, vy
+        self.priority = 5
+
+    def main(self):
+        while -16 <= self.y <= HEIGHT + 16 and -16 <= self.x <= WIDTH + 16:
+            self.x += self.vx
+            self.y += self.vy
+            yield frame()
+
+
+class EnemyScout(Process):
+    def __init__(self, x: float, y: float, phase: float = 0.0) -> None:
+        self.fpg = SPRITES
+        self.graph = "enemy_scout"
+        self.x, self.y = x, y
+        self.z = 0
+        self.base_x = x
+        self.phase = phase
+
+    def main(self):
+        global SCORE
+        t = 0
+        while self.y < HEIGHT + 20:
+            self.y += 1.25
+            self.x = self.base_x + math.sin(t * 0.08 + self.phase) * 26.0
+
+            # Colisión pixel-perfect contra cualquier PlayerLaser activo
+            laser = self.collision(PlayerLaser)
+            if laser is not None:
+                signal(laser, S_KILL)
+                SCORE += 100
+                Explosion(self.x, self.y)
+                return  # Muere este EnemyScout
+
+            t += 1
+            yield frame()
+
+
+class PlayerShip(Process):
+    def __init__(self) -> None:
+        self.fpg = SPRITES
+        self.graph = "player"
+        self.x = WIDTH / 2.0
+        self.y = HEIGHT - 32.0
+        self.z = -2
+        self.weapon_level = 2  # Activa los 3 cañones de ejemplo
+        self.cooldown = 0
+
+    def main(self):
+        while True:
+            dx = (1.0 if key("right") or key("d") else 0.0) - (1.0 if key("left") or key("a") else 0.0)
+            dy = (1.0 if key("down") or key("s") else 0.0) - (1.0 if key("up") or key("w") else 0.0)
+            if dx != 0.0 and dy != 0.0:
+                dx *= 0.7071
+                dy *= 0.7071
+
+            self.x = max(12.0, min(WIDTH - 12.0, self.x + dx * 3.0))
+            self.y = max(24.0, min(HEIGHT - 14.0, self.y + dy * 2.6))
+
+            # Cambia el sprite según el giro lateral; cada gráfico mantiene sus puntos 1, 2 y 3
+            if dx < -0.1:
+                self.graph = "player_left"
+            elif dx > 0.1:
+                self.graph = "player_right"
+            else:
+                self.graph = "player"
+
+            if self.cooldown > 0:
+                self.cooldown -= 1
+
+            if (key("space") or key("z")) and self.cooldown == 0:
+                nx, ny = self.get_point(ShipCP.NOSE_GUN)
+                PlayerLaser(nx, ny, 0.0, -6.8)
+                if self.weapon_level >= 2:
+                    lx, ly = self.get_point(ShipCP.LEFT_WING)
+                    rx, ry = self.get_point(ShipCP.RIGHT_WING)
+                    PlayerLaser(lx, ly, -0.7, -6.4)
+                    PlayerLaser(rx, ry, 0.7, -6.4)
+                self.cooldown = 7
+
+            yield frame()
+
+
+class Director(Process):
+    def main(self):
+        global SPRITES
+        set_clear_color(8, 10, 22)
+        SPRITES = load_fpg("assets/sprites.dfpg")
+        write(8, 6, lambda: f"SCORE {SCORE:06d}", color=(230, 245, 255), size=14)
+        PlayerShip()
+
+        tick = 0
+        while True:
+            if tick % 45 == 0:
+                EnemyScout(random.uniform(32, WIDTH - 32), -14.0, phase=random.uniform(0, 6.28))
+            tick += 1
+            yield frame()
+
+
+if __name__ == "__main__":
+    run(Director, width=WIDTH, height=HEIGHT, fps=60, scale=3, title="Mini Shmup Divyr")
+```
+
+---
+
+## 6. Errores frecuentes y buenas prácticas
+
+<Aside type="caution" title="1. Nunca cargues un FPG dentro de __init__ ni dentro de while True">
+Llamar a `load_fpg("assets/sprites.dfpg")` cada vez que creas una bala o un enemigo lee el disco, decodifica PNGs y crea una nueva entrada en el registro global (con un nuevo `fpg.id` que además invalida la reutilización de `TransformCache`). **Carga tus FPGs una sola vez** al arrancar tu `Director` o función `setup` y guárdalos en el estado compartido o aprovecha el FPG por defecto (`self.fpg = None`).
+</Aside>
+
+<Aside type="caution" title="2. Coloca siempre tus .dfpg bajo assets/ con rutas relativas">
+Divyr resuelve todas las rutas con `resolve_resource_path()` (comprobando directorio de trabajo, carpeta del script, `sys._MEIPASS` y carpeta del ejecutable empaquetado). Si guardas tus librerías en `assets/sprites.dfpg` y cargas con `load_fpg("assets/sprites.dfpg")`, tu juego funcionará sin cambios desde `divyr-studio`, desde la terminal y cuando lo exportes con **PyInstaller** o **Nuitka**.
+</Aside>
+
+<Aside type="danger" title="3. Cuidado con alpha = 0 en procesos colisionables">
+En `Renderer.get_process_draw_info()`, cualquier proceso con `alpha <= 0`, `size <= 0` o `graph in (None, 0)` se descarta tanto del renderizado como de `CollisionSystem`. Si necesitas una caja de impacto invisible, **no pongas `alpha = 0`**: usa un sprite de efecto visual (mucho mejor *feedback* para el jugador) o usa `alpha = 1` como mínimo.
+</Aside>
+
+### Lista rápida de verificación para tus sprites
+
+- **Convención `z` invertida respecto a CSS:** recuerda siempre que `z = 100` va detrás y `z = -100` va delante. Si un enemigo desaparece «detrás del fondo», revisa que el fondo tenga un `z` más alto (o que viva en un `Scroll` en lugar de un `Process` con `z = -50`).
+- **Define el punto `0` en sprites asimétricos:** en un personaje que empuña una espada larga, el centro geométrico `(w // 2, h // 2)` se desplaza hacia la espada y hará que el sprite «salte» al voltear con `FLAG_FLIP_H`. Coloca el punto `0` exactamente en el eje del torso o entre los pies para que el volteo sea perfecto.
+- **Mantén consistentes los IDs de puntos de control entre fotogramas de una animación:** al igual que `player`, `player_left` y `player_right` en `shmup_demo` definen los puntos `0`, `1`, `2` y `3` en los tres gráficos, asegúrate de que todos los frames de tu personaje conserven los mismos IDs para pies, cabeza y mano.
+- **Comparte PNGs mediante `rect`:** si tienes 24 fotogramas de un personaje, empaquetarlos en un solo `hero_sheet.png` dentro de `hero.dfpg/` y recortarlos con `rect` reduce las operaciones de disco y mantiene el proyecto muy limpio.
+
+---
+
+### Siguiente paso
+
+Ahora que dominas los FPGs, el renderizado de sprites y los puntos de control, da el salto a crear un personaje jugable de calidad profesional en el siguiente tutorial: [**Personajes, Animaciones y Máquina de Estados**](/tutoriales/personajes-y-maquina-de-estados/).

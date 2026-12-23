@@ -1,0 +1,22 @@
+<ui>
+  <link rel="stylesheet" href="hud.dcss" />
+
+  <box id="top-bar" class="row space-between">
+    <box class="row gap-md">
+      <label id="title-badge" class="badge">SKYBRIDGE 2.5D</label>
+      <label id="score-label" class="stat">SCORE {{ score:05d }}</label>
+      <label id="coins-label" class="gold">COINS {{ coins }}/{{ total_coins }}</label>
+    </box>
+    <box class="row gap-md">
+      <label id="lives-label" class="lives">LIVES {{ lives }}</label>
+    </box>
+  </box>
+
+  <box id="banner-box" class="banner hidden">
+    <label id="banner-text" class="banner-text">{{ banner }}</label>
+  </box>
+
+  <box id="controls-bar" class="row">
+    <label class="hint">A/D or ARROWS: Move   SPACE/W: Jump   R: Restart   ESC: Quit</label>
+  </box>
+</ui>
