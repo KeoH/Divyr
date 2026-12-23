@@ -1,0 +1,9 @@
+[project]
+name = "shmup_demo"
+version = "0.1.0"
+divyr_version = ">=0.1.0"
+resolution = [320, 240]
+fps = 60
+entry_point = "main.py"
+window_title = "Star Vanguard — Divyr Shmup Demo"
+scale = 3

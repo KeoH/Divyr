@@ -1,0 +1,14 @@
+name: Set up Linux build dependencies
+description: System libraries needed to compile the Rust/egui IDE and run headless engine checks on Linux.
+
+runs:
+  using: composite
+  steps:
+    - name: Install system packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential curl file pkg-config \
+          libgl1-mesa-dev libx11-dev libxrandr-dev libxi-dev \
+          libxcursor-dev libxinerama-dev libwayland-dev libxkbcommon-dev

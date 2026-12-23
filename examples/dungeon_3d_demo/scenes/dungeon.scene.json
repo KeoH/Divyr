@@ -1,0 +1,342 @@
+{
+  "version": "1.0",
+  "mode": "3d",
+  "camera": {
+    "position": [
+      0.0,
+      6.5,
+      16.0
+    ],
+    "target": [
+      0.0,
+      0.9,
+      8.0
+    ],
+    "up": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "fov": 60.0,
+    "projection": "perspective",
+    "near": 0.1,
+    "far": 160.0
+  },
+  "skybox": {
+    "enabled": true,
+    "top_color": [
+      10,
+      12,
+      24
+    ],
+    "bottom_color": [
+      24,
+      28,
+      48
+    ]
+  },
+  "fog": {
+    "enabled": true,
+    "color": [
+      14,
+      16,
+      26
+    ],
+    "density": 0.022,
+    "start": 10.0,
+    "end": 42.0
+  },
+  "post_effects": [
+    "vignette",
+    "bloom"
+  ],
+  "lights": [
+    {
+      "name": "crypt_ambient",
+      "kind": "ambient",
+      "position": [
+        0.0,
+        8.0,
+        0.0
+      ],
+      "direction": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "color": [
+        48,
+        52,
+        78
+      ],
+      "intensity": 0.55,
+      "range": 25.0,
+      "enabled": true,
+      "cast_shadows": false,
+      "shadow_bias": 0.005
+    },
+    {
+      "name": "moonlight",
+      "kind": "directional",
+      "position": [
+        8.0,
+        14.0,
+        8.0
+      ],
+      "direction": [
+        -0.3,
+        -1.0,
+        -0.4
+      ],
+      "color": [
+        186,
+        201,
+        58
+      ],
+      "intensity": 0.8,
+      "range": 25.0,
+      "enabled": true,
+      "cast_shadows": true,
+      "shadow_bias": 0.005
+    },
+    {
+      "name": "brazier_nw",
+      "kind": "point",
+      "position": [
+        -5.5,
+        4.2,
+        -5.5
+      ],
+      "direction": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "color": [
+        255,
+        170,
+        75
+      ],
+      "intensity": 1.2,
+      "range": 25.0,
+      "enabled": true,
+      "cast_shadows": false,
+      "shadow_bias": 0.005
+    },
+    {
+      "name": "brazier_ne",
+      "kind": "point",
+      "position": [
+        5.5,
+        4.2,
+        -5.5
+      ],
+      "direction": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "color": [
+        255,
+        170,
+        75
+      ],
+      "intensity": 1.2,
+      "range": 25.0,
+      "enabled": true,
+      "cast_shadows": false,
+      "shadow_bias": 0.005
+    }
+  ],
+  "entities": [
+    {
+      "name": "crypt_arena",
+      "kind": "model",
+      "process_class": "CryptArena",
+      "model": "assets/models/dungeon.glb",
+      "blob_shadow": false,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "extras": {
+        "spawn_glb_markers": true
+      }
+    },
+    {
+      "name": "spawn_player",
+      "kind": "model",
+      "process_class": "HeroKnight",
+      "model": "assets/models/hero_knight.glb",
+      "blob_shadow": true,
+      "position": [
+        0.0,
+        0.85,
+        8.2
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "collider": {
+        "kind": "capsule",
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "radius": 0.45,
+        "height": 1.2
+      },
+      "extras": {}
+    },
+    {
+      "name": "spawn_enemy_0",
+      "kind": "model",
+      "process_class": "SentinelEnemy",
+      "model": "assets/models/enemy_sentinel.glb",
+      "blob_shadow": true,
+      "position": [
+        -7.5,
+        0.95,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "collider": {
+        "kind": "sphere",
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "radius": 0.72,
+        "height": 1.6
+      },
+      "extras": {
+        "patrol_radius": 3.2
+      }
+    },
+    {
+      "name": "spawn_coin_0",
+      "kind": "model",
+      "process_class": "RelicPickup",
+      "model": "assets/models/relic_gem.glb",
+      "blob_shadow": true,
+      "position": [
+        0.0,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "collider": {
+        "kind": "sphere",
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "radius": 0.65,
+        "height": 1.6
+      },
+      "extras": {
+        "kind": "relic"
+      }
+    },
+    {
+      "name": "collider_floor",
+      "kind": "collider",
+      "blob_shadow": false,
+      "position": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        24.0,
+        1.0,
+        24.0
+      ],
+      "color": [
+        99,
+        102,
+        241,
+        255
+      ],
+      "collider": {
+        "kind": "box",
+        "size": [
+          24.0,
+          1.0,
+          24.0
+        ],
+        "radius": 0.5,
+        "height": 1.6
+      },
+      "extras": {}
+    }
+  ]
+}

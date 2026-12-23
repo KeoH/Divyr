@@ -1,0 +1,526 @@
+---
+title: "Tilemaps, Audio Retro y Exportación"
+description: "Lleva tu juego 2D, 2.5D o 3D de prototipo a producto distribuible: diseña niveles con Tilemaps y scroll parallax, sintetiza audio retro en el SFX Synth, gestiona escenas con señales DIV, depura con IPC v1.3 y exporta con PyInstaller, Nuitka o .deb."
+---
+
+import { Steps, Aside, Tabs, TabItem, FileTree, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr v0.6.0" variant="tip" /> <Badge text="Tilemaps & Audio" variant="note" /> <Badge text="Export & .deb" variant="success" />
+
+En este tutorial integraremos las piezas que convierten una escena jugable en un **juego completo listo para distribuir**: niveles extensos con **tilemaps y scroll parallax**, **efectos de sonido retro** creados dentro del propio IDE (con soporte de tono y atenuación espacial 3D), **menús de pausa y cambios de escena** limpios usando señales jerárquicas DIV, **depuración en vivo IPC v1.3** y **empaquetado standalone** sobre Raylib para Linux y Windows.
+
+---
+
+## 1. Escenarios 2D con Scroll Parallax y Tilemaps
+
+Para plataformas 2D, juegos de exploración o *action RPGs*, Divyr proporciona un sistema nativo de **Tilemaps JSON** (`*.tilemap.json`) acoplado al motor de **Scroll 2D con cámara suave**.
+
+### Diseñar niveles en el Tilemap Editor de Divyr Studio
+
+En **Divyr Studio**, crea o abre cualquier archivo `*.tilemap.json` (por ejemplo `assets/level1.tilemap.json` en `examples/platformer_demo`) para abrir el **Tilemap Editor**:
+
+<figure class="divyr-shot">
+  <img src="/screenshots/ide-tilemap-editor.png" alt="Tilemap Editor de Divyr Studio abierto en level1.tilemap.json mostrando la paleta de tiles del FPG, capas con parallax y el lienzo del nivel" />
+  <figcaption>Tilemap Editor de Divyr Studio editando <code>examples/platformer_demo/assets/level1.tilemap.json</code>: capas <code>sky_parallax</code> y <code>terrain</code>, paleta cargada desde el <code>.dfpg</code> y pintado directo sobre la rejilla.</figcaption>
+</figure>
+
+<Steps>
+1. **Conecta tu librería de tiles (`.dfpg`)**
+   Cada tilemap apunta a un `.dfpg` mediante el campo `fpg` (por ejemplo `"assets/platformer.dfpg"`). El editor lee su `atlas.json` y muestra todos los gráficos en la paleta lateral.
+
+2. **Organiza capas visuales y de colisión**
+   Las capas se dibujan **de atrás hacia delante** siguiendo el orden de la lista:
+   - **`sky_parallax`** (`solid: false`, `parallax_x: 0.35`, `parallax_y: 0.2`): nubes y colinas lejanas que se desplazan más despacio que la cámara para generar profundidad.
+   - **`terrain`** (`solid: true`, `parallax_x: 1.0`, `parallax_y: 1.0`): bloques de suelo, paredes y plataformas que participan automáticamente en las consultas de colisión.
+
+3. **Pinta y borra sobre la rejilla**
+   Selecciona un tile en la paleta (clic izquierdo para pintar, borrador / ID `0` para celda vacía), ajusta el zoom y guarda con **`Ctrl+S`**.
+</Steps>
+
+### Anatomía del formato `*.tilemap.json`
+
+El formato es JSON legible y compartido entre el editor Rust y el motor Python:
+
+```json
+{
+  "version": "1.0",
+  "width": 48,
+  "height": 12,
+  "tile_size": 16,
+  "fpg": "assets/platformer.dfpg",
+  "layers": [
+    {
+      "name": "sky_parallax",
+      "parallax_x": 0.35,
+      "parallax_y": 0.2,
+      "solid": false,
+      "tiles": [
+        [0, 0, 0, 13, 0, 0],
+        [0, 0, 14, 14, 0, 0]
+      ]
+    },
+    {
+      "name": "terrain",
+      "parallax_x": 1.0,
+      "parallax_y": 1.0,
+      "solid": true,
+      "tiles": [
+        [0, 0, 0, 0, 0, 0],
+        [1, 1, 1, 1, 1, 1]
+      ]
+    }
+  ]
+}
+```
+
+- `tiles` es una matriz fila-columna (`tiles[row][col]`) donde `0` significa celda vacía y cualquier entero `>= 1` corresponde al `id` de un gráfico en el `.dfpg`.
+- `parallax_x` / `parallax_y`: `0.0` deja la capa fija en pantalla, `0.35` la mueve al 35% de la velocidad de la cámara y `1.0` la fija al espacio del mundo.
+
+### Cargar el Tilemap, iniciar el Scroll y colisionar con puntos de control
+
+En Python, carga el mapa con `Tilemap.load(...)`, inicia el plano de scroll con `start_scroll(...)` pasando tu personaje como `target`, y recuerda asignar **`self.scroll_id = 0`** a todos los procesos que viven dentro del mundo para que sus coordenadas `(x, y)` se proyecten respecto a la cámara:
+
+```python
+from divyr import (
+    FLAG_FLIP_H,
+    FLAG_NONE,
+    Process,
+    Tilemap,
+    frame,
+    key,
+    key_pressed,
+    load_fpg,
+    start_scroll,
+)
+
+class Hero(Process):
+    GRAVITY = 0.24
+    MAX_FALL = 5.0
+    MOVE_SPEED = 2.0
+    JUMP_SPEED = -4.8
+
+    def __init__(self, fpg, tilemap: Tilemap, spawn_x: float = 36.0, spawn_y: float = 140.0) -> None:
+        self.fpg = fpg
+        self.tilemap = tilemap
+        self.graph = "hero_idle"
+        self.scroll_id = 0  # Pertenece al plano de scroll 0
+        self.x = spawn_x
+        self.y = spawn_y
+        self.z = -5
+        self.vx = 0.0
+        self.vy = 0.0
+        self.on_ground = False
+
+    def main(self):
+        tmap = self.tilemap
+        while True:
+            # 1. Movimiento horizontal y colisión con paredes sólidas
+            move = 0.0
+            if key("left") or key("a"):
+                move -= 1.0
+                self.flags = FLAG_FLIP_H
+            if key("right") or key("d"):
+                move += 1.0
+                self.flags = FLAG_NONE
+            self.vx = move * self.MOVE_SPEED
+
+            if self.vx != 0.0:
+                next_x = max(8.0, min(tmap.pixel_width - 8.0, self.x + self.vx))
+                side_x = next_x + (5.0 if self.vx > 0 else -5.0)
+                if not (tmap.is_solid(side_x, self.y - 4.0) or tmap.is_solid(side_x, self.y + 4.0)):
+                    self.x = next_x
+
+            # 2. Salto y gravedad
+            if self.on_ground and (key_pressed("space") or key_pressed("up") or key_pressed("w")):
+                self.vy = self.JUMP_SPEED
+                self.on_ground = False
+
+            self.vy = min(self.MAX_FALL, self.vy + self.GRAVITY)
+            self.y += self.vy
+
+            # 3. Colisión vertical usando puntos de control 1 (pies) y 2 (cabeza)
+            self.on_ground = False
+            if self.vy >= 0.0:
+                fx, fy = self.get_point(1)
+                if tmap.is_solid(fx - 4.0, fy) or tmap.is_solid(fx + 4.0, fy):
+                    tile_row = int(fy // tmap.tile_size)
+                    self.y = tile_row * tmap.tile_size - 7.0
+                    self.vy = 0.0
+                    self.on_ground = True
+            else:
+                hx, hy = self.get_point(2)
+                if tmap.is_solid(hx - 4.0, hy) or tmap.is_solid(hx + 4.0, hy):
+                    tile_row = int(hy // tmap.tile_size)
+                    self.y = (tile_row + 1) * tmap.tile_size + 7.0
+                    self.vy = 0.0
+
+            yield frame()
+
+
+def setup_level() -> None:
+    fpg = load_fpg("assets/platformer.dfpg")
+    tmap = Tilemap.load("assets/level1.tilemap.json", fpg=fpg)
+    hero = Hero(fpg, tmap)
+    # Cámara suave (smoothing=0.14) limitada automáticamente al tamaño del tilemap
+    start_scroll(0, tilemap=tmap, target=hero, smoothing=0.14)
+```
+
+<figure class="divyr-shot divyr-pixel-shot">
+  <img src="/screenshots/game-platformer-level.png" alt="Demo Pixel Quest en ejecución mostrando el héroe saltando sobre el tilemap con nubes parallax, monedas y enemigos slime" />
+  <figcaption>Resultado real en ejecución (<code>examples/platformer_demo</code>): tilemap multicapa con parallax, cámara siguiendo al héroe y colisiones precisas mediante <code>get_point(1)</code> y <code>tilemap.is_solid()</code>.</figcaption>
+</figure>
+
+<Aside type="tip" title="Otras utilidades de Scroll y Tilemap">
+  - `tilemap.collides_rect(x, y, width, height)` comprueba un rectángulo completo contra las capas `solid=True` en una sola llamada.
+  - `tilemap.tile_at(world_x, world_y, layer_name=None)` devuelve el ID del tile en una coordenada del mundo (ideal para detectar pinchos, escaleras o agua).
+  - `scroll.add_layer(surface, parallax_x=0.2, tile_x=True, auto_speed_x=-0.3)` permite añadir capas de fondo con desplazamiento automático continuo.
+  - Si un proceso **no** define `scroll_id` (`scroll_id = None`), se dibuja en coordenadas de pantalla fijas.
+</Aside>
+
+---
+
+## 2. Audio y Efectos Retro (SFX Synthesizer)
+
+Un buen efecto de sonido multiplica la sensación de impacto de cada salto, disparo o moneda recogida. Divyr Studio incluye un **sintetizador retro estilo `sfxr`** que genera archivos `.wav` PCM a 44.1 kHz listos para usar en proyectos 2D, 2.5D y 3D.
+
+### Crear efectos chiptune en el SFX Synth
+
+Abre el sintetizador desde **`Tools → Retro SFX Synthesizer`** en **Divyr Studio** para diseñar tus efectos al instante:
+
+<figure class="divyr-shot">
+  <img src="/screenshots/ide-sfx-synth.png" alt="Sintetizador SFX retro integrado en Divyr Studio mostrando los presets Laser, Jump, Coin, Explosion, Powerup, Hit y Blip, parámetros de onda y forma de onda generada" />
+  <figcaption>Retro SFX Synthesizer de Divyr Studio: elige uno de los 7 presets clásicos, ajusta la forma de onda y envolvente, previsualiza el sonido y exporta directo a <code>assets/sfx/*.wav</code>.</figcaption>
+</figure>
+
+- **7 presets instantáneos:** `Laser`, `Jump`, `Coin`, `Explosion`, `Powerup`, `Hit` y `Blip` (además de mutaciones aleatorias).
+- **5 formas de onda:** `Square`, `Saw`, `Triangle`, `Sine` y `Noise`.
+- **Parámetros musicales:** frecuencia base (`base_freq`), barrido de tono (`pitch_slide`), envolvente **Attack / Sustain / Decay**, vibrato y volumen maestro.
+- **Exportación directa:** guarda tus efectos en `assets/sfx/` (por ejemplo `assets/sfx/jump.wav`, `assets/sfx/coin.wav`).
+
+### Reproducir SFX con paneo estéreo, tono dinámico y atenuación 3D
+
+En Divyr v0.6.0 el subsistema de audio sobre Raylib ofrece `load_sound()` (devuelve un `SoundHandle`), `play_sound()` con **volumen**, **paneo estéreo (`pan` de `-1.0` a `+1.0`)**, **variación de tono (`pitch`)** y **atenuación espacial automática (`position_3d`, `max_distance`)** respecto a la `Camera3D` activa, además de música en streaming con `play_music()` y `stop_music()`. En modo `--headless` o sin dispositivo de audio, degrada con elegancia sin lanzar excepciones.
+
+```python
+from divyr import get_runtime, get_scroll, load_sound, play_music, play_sound
+
+WIDTH = 320
+
+class AudioState:
+    sfx_volume: float = 0.75
+    music_volume: float = 0.50
+    sfx: dict[str, object] = {}
+
+AUDIO = AudioState()
+
+def init_audio() -> None:
+    for name in ("jump", "coin", "stomp", "hurt", "win"):
+        AUDIO.sfx[name] = load_sound(f"assets/sfx/{name}.wav")
+    # Música en bucle infinito (loops=-1)
+    play_music("assets/music/overworld.ogg", loops=-1, volume=AUDIO.music_volume)
+
+def pan_from_world_x(world_x: float) -> float:
+    """Calcula un paneo estéreo suave (-0.85..+0.85) relativo a la cámara del Scroll 0."""
+    scroll = get_scroll(0)
+    cam_x = scroll.camera.x if scroll is not None else 0.0
+    screen_x = world_x - cam_x
+    return max(-0.85, min(0.85, (screen_x / WIDTH) * 2.0 - 1.0))
+
+def play_sfx(name: str, world_x: float | None = None, gain: float = 1.0, pitch: float = 1.0) -> None:
+    snd = AUDIO.sfx.get(name)
+    if snd is None:
+        return
+    pan = pan_from_world_x(world_x) if world_x is not None else 0.0
+    play_sound(snd, volume=AUDIO.sfx_volume * gain, pan=pan, pitch=pitch)
+
+# En escenas 2.5D / 3D, basta pasar position_3d=(x, y, z):
+# play_sound(AUDIO.sfx["coin"], volume=0.9, pitch=1.08, position_3d=(self.x, self.y, self.z), max_distance=25.0)
+```
+
+### Enlazar el volumen a un `<slider>` de UI
+
+```python
+# En tu UIProcess (por ejemplo PauseMenuController):
+if (sld_sfx := self.ui.query("#slider-sfx")) is not None:
+    def on_sfx_vol(ev) -> None:
+        AUDIO.sfx_volume = max(0.0, min(1.0, float(ev.target.value) / 100.0))
+        play_sfx("coin", gain=0.8)
+
+    sld_sfx.on("change", on_sfx_vol)
+
+if (sld_music := self.ui.query("#slider-music")) is not None:
+    def on_music_vol(ev) -> None:
+        AUDIO.music_volume = max(0.0, min(1.0, float(ev.target.value) / 100.0))
+        rt = get_runtime()
+        if rt is not None:
+            rt.audio.set_music_volume(AUDIO.music_volume)
+
+    sld_music.on("change", on_music_vol)
+```
+
+---
+
+## 3. Menú de Pausa y Gestión de Escenas con Señales DIV
+
+Una de las mayores ventajas de la arquitectura de procesos heredada de DIV Games Studio es que **cada proceso conoce a su padre (`father`) y a sus hijos (`children`)**, tanto en 2D (`Process`) como en 2.5D/3D (`Process3D`). Si agrupas tu juego con un árbol limpio, pausar un nivel entero o cambiar de escena requiere **una sola llamada a `signal()`**:
+
+```text
+GameDirector (Process raíz, gestiona escenas y estado global)
+├── LevelWorld (Process contenedor del nivel actual)
+│   ├── Hero
+│   ├── Slime (×5)
+│   ├── Coin (×15)
+│   └── Sparkle (partículas)
+└── HudController (UIProcess hermano, independiente del mundo)
+```
+
+- **Pausar el juego:** `signal(self.world, S_FREEZE_TREE)` congela a `LevelWorld` y a **todos** sus descendientes — siguen dibujándose, pero sus generadores `main()` dejan de avanzar — mientras `HudController` permanece vivo e interactivo.
+- **Reanudar el juego:** `signal(self.world, S_WAKEUP_TREE)` despierta todo el árbol en el fotograma siguiente.
+- **Reiniciar o cambiar de escena:** `signal(self.world, S_KILL_TREE)` destruye limpiamente el mundo y todos sus hijos sin dejar procesos huérfanos, seguido de `stop_scroll(0)` (en 2D) o `clear_static_colliders()` / `clear_lights()` (en 3D) antes de instanciar la nueva escena.
+
+```python
+from divyr import (
+    Process,
+    S_FREEZE_TREE,
+    S_KILL_TREE,
+    S_WAKEUP_TREE,
+    Tilemap,
+    UIProcess,
+    exit_game,
+    frame,
+    key_pressed,
+    load_fpg,
+    signal,
+    start_scroll,
+    stop_scroll,
+)
+
+class LevelWorld(Process):
+    """Proceso padre de todas las entidades jugables del nivel."""
+    def __init__(self, fpg, tilemap: Tilemap) -> None:
+        self.priority = 20
+        self.fpg = fpg
+        self.tilemap = tilemap
+
+    def main(self):
+        hero = Hero(self.fpg, self.tilemap, spawn_x=36.0, spawn_y=140.0)
+        start_scroll(0, tilemap=self.tilemap, target=hero, smoothing=0.14)
+        while True:
+            yield frame()
+
+
+class SceneDirector(UIProcess):
+    """Gestiona transiciones Menú Principal -> Nivel -> Pausa -> Game Over."""
+    def __init__(self) -> None:
+        super().__init__()
+        self.priority = 100
+        self.world: LevelWorld | None = None
+        self.paused: bool = False
+        self.fpg = None
+        self.tilemap: Tilemap | None = None
+
+    def _unload_world(self) -> None:
+        if self.world is not None:
+            signal(self.world, S_KILL_TREE)
+            self.world = None
+        stop_scroll(0)
+        self.paused = False
+
+    def _start_level(self) -> None:
+        self._unload_world()
+        assert self.tilemap is not None
+        self.world = LevelWorld(self.fpg, self.tilemap)
+        if (pause_box := self.ui.query("#pause-overlay")) is not None:
+            pause_box.add_class("hidden")
+
+    def _toggle_pause(self) -> None:
+        if self.world is None:
+            return
+        self.paused = not self.paused
+        signal(self.world, S_FREEZE_TREE if self.paused else S_WAKEUP_TREE)
+        if (pause_box := self.ui.query("#pause-overlay")) is not None:
+            pause_box.toggle_class("hidden", not self.paused)
+
+    def main(self):
+        self.fpg = load_fpg("assets/platformer.dfpg")
+        self.tilemap = Tilemap.load("assets/level1.tilemap.json", fpg=self.fpg)
+        self.load_ui("assets/ui/hud.dui", z=-500)
+        self._start_level()
+
+        while True:
+            if key_pressed("esc", ignore_ui=True) or self.ui.clicked("#btn-pause"):
+                self._toggle_pause()
+
+            if self.ui.clicked("#btn-resume") and self.paused:
+                self._toggle_pause()
+
+            if self.ui.clicked("#btn-restart") or key_pressed("r"):
+                self._start_level()
+
+            if self.ui.clicked("#btn-quit"):
+                self._unload_world()
+                exit_game()
+                return
+
+            yield frame()
+```
+
+<Aside type="caution" title="Evita referencias huérfanas al destruir escenas">
+  Si un `Process` crea sus hijos dentro de `main()` (y no fuera), Divyr establece automáticamente la relación `father` → `children`. Por eso, siempre instancia al héroe, enemigos y coleccionables **dentro de `LevelWorld.main()`**: así `S_FREEZE_TREE` y `S_KILL_TREE` los alcanzarán a todos sin excepción.
+</Aside>
+
+---
+
+## 4. Depuración en vivo con el Live Debugger (IPC v1.3)
+
+Cuando un enemigo desaparece fuera de cámara, un colisionador 3D no coincide con la malla o un botón no recibe clics, el **Live Debugger** de Divyr Studio te permite inspeccionar y editar el motor por dentro sin llenar tu código de `print()`.
+
+- **Desde Divyr Studio:** pulsa **Debug** (<kbd>F6</kbd>) o **`Project → Debug Game (IPC)`**; el IDE lanza el juego con `--debug-port 19890` y conecta automáticamente por TCP local (`127.0.0.1:19890`, JSON-RPC 2.0 v1.3).
+- **Desde terminal:**
+
+```bash
+uv run --project engine divyr run mi_juego --debug-port 19890
+```
+
+<figure class="divyr-shot">
+  <img src="/screenshots/ide-debugger-inspector.png" alt="Live Debugger e Inspector de Divyr Studio conectado a un juego en ejecución mostrando telemetría FPS, Logic ms, Render ms, UI ms, árbol de procesos y pestaña UI Tree" />
+  <figcaption>Panel <strong>Live Debugger</strong> en Divyr Studio: control fotograma a fotograma, telemetría en tiempo real, árbol de procesos 2D/3D, árbol de UI y pestaña 3D Scene.</figcaption>
+</figure>
+
+1. **Control del bucle de juego:** `Pause` / `Resume` (<kbd>F9</kbd>) y `Step` (<kbd>F10</kbd>, avanza exactamente 1 fotograma lógico).
+2. **Telemetría en vivo (`get_telemetry`):** `FPS`, `Logic ms`, `Render ms`, `UI ms`, `procs`, `ui_node_count` y en escenas 2.5D/3D **`draw_calls`**, **`triangles`** y **`physics_ms`**.
+3. **Pestaña `Processes`:** árbol jerárquico, transformaciones 2D (`x/y/z/angle/size`) o 3D (`pos (x,y,z)`, `rot`, `scale3d`, `model`, `billboard`), `locals` y envío de señales (`S_KILL`, `S_FREEZE`, `S_SLEEP`, `S_WAKEUP`).
+4. **Pestaña `UI Tree`:** documentos `"logical"` y `"window"`, `box_model`, `computed_style`, resaltado en pantalla (`highlight_ui_node`) y edición de estilos inline al vuelo (`set_ui_inline_style`).
+5. **Pestaña `3D Scene`:** `Camera3D` activa, lista de `Light3D`, niebla (`fog`), recarga en vivo de shaders (`reload_shader`) y casillas de **Debug Draw 3D** (`Wireframe`, `Colliders`, `Grid`, `Axes`, `Raycasts`).
+
+---
+
+## 5. Exportar y Distribuir tu Juego
+
+Cuando tu juego esté pulido, Divyr Studio te permite compilarlo en un ejecutable independiente (con Raylib, Pillow y tus recursos empaquetados) para compartirlo con jugadores que **no tienen Python ni `uv` instalados**.
+
+### Paso 1: Revisa tu manifiesto `divyr.toml`
+
+```toml
+[project]
+name = "pixel_quest"
+version = "1.0.0"
+divyr_version = ">=0.6.0"
+resolution = [640, 360]
+fps = 60
+entry_point = "main.py"
+window_title = "Pixel Quest"
+scale = 2
+mode = "2.5d"
+backend = "auto"
+# Opcional: paquetes PyPI adicionales que tu juego importe
+dependencies = []
+
+[render3d]
+fov = 52.0
+near = 0.1
+far = 150.0
+msaa = true
+vsync = true
+```
+
+Si tu proyecto también incluye un archivo `requirements.txt` en la raíz, Divyr Studio y el Export Wizard lo detectan automáticamente e inyectan las dependencias con `uv run --with-requirements requirements.txt` tanto al ejecutar como al empaquetar.
+
+### Paso 2: Verifica la regla de oro de recursos (`resolve_resource_path()`)
+
+Para que tu juego funcione al abrirse desde cualquier directorio tras compilarlo en un único binario (*frozen bundle*):
+
+<FileTree>
+- mi_juego/
+  - **divyr.toml**
+  - **main.py**
+  - **assets/**
+    - sprites.dfpg/
+    - models/
+      - level1.glb
+    - shaders/
+      - custom.fs
+    - sfx/
+      - jump.wav
+    - ui/
+      - hud.dui
+      - hud.dcss
+  - **scenes/** (opcional)
+</FileTree>
+
+- Usa siempre **rutas relativas** bajo `assets/` (por ejemplo `"assets/sprites.dfpg"`, `"assets/models/level1.glb"`, `"assets/shaders/custom.fs"`, `"assets/sfx/jump.wav"`, `"assets/ui/hud.dui"`).
+- Todos los cargadores oficiales (`load_project_config`, `load_fpg`, `Tilemap.load`, `load_model`, `parse_glb_markers`, `load_shader`, `load_sound`, `play_music`, `load_ui` y fuentes de `write`) pasan internamente por **`divyr.resolve_resource_path()`**, que busca en orden en `CWD`, rutas base del llamador, `sys._MEIPASS`, el directorio del ejecutable congelado (`sys.executable`) y `sys.argv[0]`.
+
+### Paso 3: Empaquetar con el Export Wizard
+
+Abre **`Project → Export Executable / .deb…`** (<kbd>Ctrl+E</kbd>) o **`File → Export Project…`** en Divyr Studio:
+
+<figure class="divyr-shot">
+  <img src="/screenshots/ide-export-wizard.png" alt="Ventana Export Standalone Game de Divyr Studio mostrando las opciones de PyInstaller, Nuitka, plataforma destino, empaquetado de assets y generación de paquete .deb para Ubuntu/Debian" />
+  <figcaption><strong>Export Wizard</strong> de Divyr Studio: genera ejecutables standalone con PyInstaller o Nuitka sobre Raylib, o construye directamente un instalador <code>.deb</code> listo para Ubuntu/Debian.</figcaption>
+</figure>
+
+<Tabs>
+  <TabItem label="PyInstaller (Rápido)">
+    La opción recomendada para iterar y distribuir rápidamente en Linux o Windows:
+
+    - **Bundler:** `PyInstaller`
+    - **Flags generados automáticamente para Divyr v0.6.0 (Raylib):**
+      - `--collect-all divyr` y `--collect-submodules divyr`
+      - `--collect-all raylib`, `--collect-all pyray`, `--hidden-import _cffi_backend` (empaqueta la librería nativa `libraylib` y bindings CFFI)
+      - `--collect-all PIL` (Pillow para superficies CPU, FPG y máscaras de colisión)
+      - Si tu proyecto incluye `pymunk` o `rapier3d` en `dependencies`, añade automáticamente `--collect-all pymunk` y/o `--collect-all rapier3d --collect-all numpy`
+    - **Options:**
+      - `Single-file executable (--onefile)`: empaqueta todo en un único ejecutable portable.
+      - `Hide terminal window (--windowed)`: oculta la consola al abrir el juego.
+      - `Bundle assets/, divyr.toml, ui/, models/, shaders/, scenes/`: añade `--add-data assets:assets`, `--add-data divyr.toml:.` y, si existen en la raíz del proyecto, incluye automáticamente `ui/`, `models/`, `shaders/` y `scenes/` (usando `;` en Windows).
+    - Pulsa **`Build Now`** para compilar directamente desde el IDE con registro en vivo, o **`Copy Command`** para CI/CD.
+  </TabItem>
+
+  <TabItem label="Nuitka (Compilación nativa)">
+    Compila tu juego Python a código C nativo para un arranque veloz y distribución compacta:
+
+    - **Bundler:** `Nuitka`
+    - Genera automáticamente los flags `--standalone`, `--onefile` (opcional), `--include-package=divyr`, `--include-package=raylib`, `--include-package-data=raylib`, `--include-package=pyray`, `--include-package=_cffi_backend`, `--include-package=PIL`, `--include-data-dir=assets=assets`, `--include-data-file=divyr.toml=divyr.toml` y `--include-data-dir` para `ui/`, `models/`, `shaders/` y `scenes/` cuando existen.
+    - En Windows con `Hide terminal window`, añade `--windows-console-mode=disable`.
+    - Requiere un compilador C instalado en el sistema (`gcc`/`clang` en Linux, MSVC/MinGW en Windows).
+  </TabItem>
+
+  <TabItem label="Paquete Ubuntu / Debian (.deb)">
+    En Linux, marca **`Generate Ubuntu/Debian package (.deb)`** para generar un instalador de sistema completo encima del binario compilado:
+
+    - **Package Name:** nombre del paquete Debian en minúsculas (por defecto derivado del proyecto).
+    - **Version:** versión semántica (por ejemplo `1.0.0`).
+    - **Maintainer:** autor y correo (`Tu Nombre <tu@email.com>`).
+    - **Icon (`.png` / `.svg`):** icono de aplicación (si se omite, usa `applications-games`).
+    - **Description:** descripción corta del juego (2D/2.5D/3D).
+    - **Dependencias de sistema incluidas automáticamente (`DEBIAN/control`):** `libc6, libgl1, libx11-6, libxrandr2, libxi6, libxcursor1, libxinerama1, libasound2 | libasound2t64` (cubriendo OpenGL, GLFW/X11 y audio ALSA en Ubuntu 22.04 y 24.04+).
+
+    Al pulsar **`Build & Package .deb`**, Divyr Studio produce `dist/<paquete>_<version>_<arch>.deb`, instala el binario en `/usr/bin/<paquete>` con acceso directo `.desktop` y metadatos AppStream, y ofrece **`Copy apt install`** (`sudo apt install "./dist/..."`).
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="Ejecución y exportación sin permisos root en instalaciones del sistema">
+  Si instalaste Divyr Studio mediante el paquete `.deb` oficial (`/usr/share/divyr-studio/engine` es de solo lectura), tanto el **Runner** como el **Export Wizard** configuran automáticamente `UV_PROJECT_ENVIRONMENT` en tu carpeta de caché de usuario (`~/.cache/divyr-studio/venv`) para que `uv run` compile y ejecute tus juegos sin necesidad de `sudo`.
+</Aside>
+
+### Lista de verificación previa a publicar
+
+Antes de compartir tu binario o paquete `.deb`, repasa esta lista rápida:
+
+- [ ] **Prueba de humo headless sin errores:** ejecuta 120 fotogramas desde terminal (usa `HeadlessBackend` en CPU sin variables de entorno extra) para confirmar que todos los assets, modelos `.glb`, tilemaps, audios y `.dui` cargan sin excepciones:
+  ```bash
+  uv run --project engine divyr run mi_juego --headless --max-frames 120
+  ```
+- [ ] **Rutas 100% portables:** ninguna ruta absoluta del disco duro (`/home/...`, `C:\...`) en tu código Python, `atlas.json`, `*.tilemap.json`, `*.scene.json` o `.dui`/`.dcss`.
+- [ ] **Manifiesto actualizado:** `version`, `divyr_version = ">=0.6.0"`, `window_title`, `resolution`, `scale`, `mode`, `[render3d]` y `dependencies` revisados en `divyr.toml`.
+- [ ] **Prueba desde otro directorio:** ejecuta el binario compilado desde `/tmp` o tu carpeta personal (`./dist/pixel_quest`) para confirmar que encuentra `divyr.toml` y todos los recursos de `assets/`.
+- [ ] **Controles y accesibilidad:** verifica pausa (`Esc` / `P`), salida limpia (`exit_game()`), navegación por teclado/mando en menús y niveles de volumen equilibrados.
+
+---
+
+### ¿Qué explorar ahora?
+
+- Añade shaders de post-procesado, partículas, iluminación 2D y físicas en [VFX, Shaders, Iluminación 2D/3D y Físicas](/tutoriales/vfx-shaders-y-fisicas/).
+- Consulta la [Referencia de Arquitectura y CLI](/referencia/arquitectura-y-cli/) y la [Referencia de API 3D, Escenas `.scene.json` e IPC v1.3](/referencia/api-3d-e-ipc/).
+- Repasa el [Recorrido por Divyr Studio](/guia/ide-divyr-studio/) para dominar el compositor `Scene3DEditor`, el visor `.glb`, el editor GLSL y el depurador en vivo.

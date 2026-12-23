@@ -1,0 +1,292 @@
+---
+title: Recorrido por Divyr Studio (IDE)
+description: Guía visual detallada de todos los paneles, editores 2D/2.5D/3D, Compositor Visual de Escenas 3D (Scene3DEditor) con egui_glow, visor de modelos .glb, editor GLSL, Live Debugger v1.3 y atajos de divyr-studio v0.6.0.
+---
+
+import { Aside, Tabs, TabItem, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr Studio v0.6.0" variant="tip" /> <Badge text="Rust + egui_glow" variant="note" />
+
+**`divyr-studio`** es el entorno de desarrollo nativo de Divyr, escrito en **Rust** con `egui`, `eframe` (`egui_glow` OpenGL 3.3) y `egui_dock`. Reúne en una sola ventana rápida y ligera todas las herramientas necesarias para crear juegos **2D, 2.5D y 3D** sobre el motor Python/Raylib sin saltar constantemente entre aplicaciones externas.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-workspace-overview.png"
+    alt="Vista general del espacio de trabajo de Divyr Studio"
+  />
+  <figcaption>
+    Disposición predeterminada de <code>divyr-studio</code>: Explorador de Proyecto (izquierda), editores en pestañas (centro), Consola del Runner (abajo) y Live Debugger / Inspector IPC v1.3 (derecha).
+  </figcaption>
+</figure>
+
+---
+
+## Sistema de paneles acoplables (Docking) y plantillas
+
+El espacio de trabajo utiliza `egui_dock`, permitiendo adaptar el layout a cualquier monitor o fase de producción:
+
+- **Reorganizar y dividir**: arrastra cualquier pestaña por su título hacia los bordes de otro panel para dividir la vista en horizontal o vertical, o agrúpala con otras pestañas existentes.
+- **Desacoplar y cerrar**: puedes cerrar paneles temporales (como la Consola o el Inspector cuando trabajas en pixel art o revisas un modelo 3D) para maximizar el lienzo.
+- **Menú `View`**: vuelve a mostrar u ocultar rápidamente `Project Explorer`, `Console`, `Live Debugger` o `Welcome Screen`, y restaura el diseño estándar con **View → Reset Default Layout**.
+- **Plantillas de proyecto (**`File → New Project…`**)**: además de *Blank Project (2D)*, *Vertical Shoot'em Up (2D)* y *2D Platformer*, incluye **`2.5D Platformer (3D Level + 2D Sprites)`** (`Platformer25DStarter`) y **`3D Action / Scene Starter`** (`Starter3D`), que generan automáticamente `assets/models/`, `assets/shaders/`, `scenes/`, un `divyr.toml` con `[render3d]` y un `main.py` jugable con `Process3D`, `Camera3D` y `Light3D`.
+- **Ajustes visuales (`File → Project Settings…`)**: permite editar el modo de renderizado (`2D` / `2.5D` / `3D`, reflejado también como insignia junto al nombre del proyecto en la barra superior) y la sección `[render3d]` (`fov`, `near`, `far`, `MSAA 4x`, `V-Sync`).
+
+---
+
+## Explorador de Proyecto y etiquetas de archivo
+
+El panel **Project Explorer** (izquierda) muestra el árbol completo del proyecto activo (desplegando por defecto carpetas clave como `assets`, `models`, `shaders`, `scenes`, `textures`, `maps` y `ui`), ofrece accesos rápidos (**New File** <kbd>Ctrl</kbd>+<kbd>N</kbd>, **New FPG** y **Refresh** <kbd>Ctrl</kbd>+<kbd>R</kbd>), permite abrir cualquier recurso en su aplicación externa mediante clic derecho → **Open in External Editor** (`xdg-open`) y clasifica cada archivo con una etiqueta monospace coloreada:
+
+| Etiqueta | Formato | Editor o acción al hacer clic |
+| :--- | :--- | :--- |
+| <span class="divyr-badge divyr-badge--py">[PY]</span> | Scripts `.py` | Editor de Código Python con resaltado 2D/3D y linter `ruff` (<kbd>F7</kbd>). |
+| <span class="divyr-badge divyr-badge--py">[3D]</span> | Modelos `.glb`, `.gltf`, `.obj` | **Visor 3D e Inspector de Marcadores** con órbita interactiva y snippet `spawn_from_glb`. |
+| <span class="divyr-badge divyr-badge--png">[SHD]</span> | Shaders `.glsl`, `.vs`, `.fs`, `.vert`, `.frag` | Editor de código con resaltado **GLSL** y recarga en caliente por IPC al guardar. |
+| <span class="divyr-badge divyr-badge--map">[SCN]</span> | Escenas `*.scene.json` | **Compositor Visual de Escenas 3D / 2.5D (`Scene3DEditor`)** con viewport `egui_glow` y vista Split JSON. |
+| <span class="divyr-badge divyr-badge--cfg">[MTL]</span> | Materiales `.mtl` | Editor de texto para materiales Wavefront OBJ. |
+| <span class="divyr-badge divyr-badge--png">[BLD]</span> | Fuentes `.blend` | Abre directamente en aplicación externa (Blender vía `xdg-open`). |
+| <span class="divyr-badge divyr-badge--fpg">[FPG]</span> | Carpetas `.dfpg/` y `atlas.json` | Editor de Librerías Gráficas FPG y puntos de control. |
+| <span class="divyr-badge divyr-badge--map">[MAP]</span> | Mapas `*.tilemap.json` | Editor de Tilemaps 2D multicapa con paralaje y colisiones. |
+| <span class="divyr-badge divyr-badge--ui">[UI]</span> | Documentos `.dui` | Visual UI Builder (3 paneles) + modo Split Code / Code. |
+| <span class="divyr-badge divyr-badge--css">[CSS]</span> | Hojas de estilo `.dcss` | Editor de código con recarga en vivo hacia el UI Toolkit. |
+| <span class="divyr-badge divyr-badge--png">[PNG]</span> | Imágenes `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tga` | Editor de Pixel Art (`.png` hasta `512×512`) o **Visor de Texturas** de solo lectura (texturas grandes o no-PNG). |
+| <span class="divyr-badge divyr-badge--aud">[AUD]</span> | Sonidos `.wav` / `.ogg` / `.mp3` | Previsualizador de audio con forma de onda y reproducción instantánea. |
+| <span class="divyr-badge divyr-badge--cfg">[CFG]</span> | `divyr.toml` | Editor del manifiesto (también editable en **File → Project Settings**). |
+
+<Aside type="tip">
+  Las carpetas `.dfpg` aparecen como un único nodo con etiqueta <span class="divyr-badge divyr-badge--fpg">[FPG]</span>: hacer clic sobre su nombre abre el **Editor FPG**, mientras que el triángulo izquierdo te permite desplegar los PNG internos si quieres retocar uno directamente en el Editor de Pixel Art.
+</Aside>
+
+---
+
+## Compositor de Escenas 3D / 2.5D (`Scene3DEditor`) y Visor de Modelos
+
+Divyr v0.6.0 incorpora un **viewport 3D acelerado por hardware (`Viewport3D`)** sobre OpenGL 3.3 (`eframe::egui_glow`) con *fallback* automático por software cuando no hay contexto GL, compartido entre el **Visor de Modelos 3D** y el nuevo **Compositor Visual de Escenas 3D / 2.5D**:
+
+### Compositor Visual de Escenas (`Scene3DEditor` para `*.scene.json`)
+
+Al abrir cualquier archivo <span class="divyr-badge divyr-badge--map">[SCN]</span> (por ejemplo `examples/platformer_25d_demo/scenes/level1.scene.json` o `examples/dungeon_3d_demo/scenes/dungeon.scene.json`), `divyr-studio` despliega un entorno de 3 paneles redimensionables:
+
+- **Panel izquierdo (Scene Graph):** lista y permite añadir, duplicar o eliminar elementos de la escena: `Camera`, `Skybox`, `Fog`, presets de `Post-FX`, `Lights` y `Entities` (**Model**, **Billboard 2.5D**, **Collider** y **Spawn**).
+- **Panel central (`Viewport3D` + pestaña `JSON`):**
+  - Mallas iluminadas con *depth buffer*, cuadrícula XZ, ejes XYZ, *wireframes* de colisionadores y gizmos de luces.
+  - Órbita (botón izquierdo), paneo (botón derecho/central), zoom con rueda, alternancia sólido/*wireframe* y botón de **bloqueo de vista lateral / ortográfica 2.5D** (fija la cámara paralela al plano XY).
+  - Pestaña **JSON** sincronizada para editar o copiar el `*.scene.json` directamente, compatible al 100 % con `divyr.load_scene_3d()`.
+- **Panel derecho (Inspector):** edita `name`, `process_class`, `position`, `rotation`, `scale`, `model`, `fpg`/`graph`/`sprite_mode`/`blob_shadow`, colisionadores (`box`/`sphere`/`capsule`), parámetros de luz/niebla y presets de post-procesado (`bloom`, `crt`, `vignette`, `chromatic_aberration`, `cel_shading`, `dof`).
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-scene-3d-editor.png"
+    alt="Compositor Visual de Escenas 3D / 2.5D (Scene3DEditor) de Divyr Studio abierto sobre level1.scene.json con viewport OpenGL 3.3 egui_glow"
+  />
+  <figcaption>
+    <strong>Compositor de Escenas 3D / 2.5D (<code>Scene3DEditor</code>)</strong> en <code>divyr-studio v0.6.0</code> abierto sobre <code>examples/platformer_25d_demo/scenes/level1.scene.json</code>: Scene Graph (izquierda), viewport OpenGL 3.3 <code>egui_glow</code> con bloqueo lateral <code>2.5D Ortho</code>, gizmos de luces y colisionadores (centro) e Inspector de propiedades (derecha).
+  </figcaption>
+</figure>
+
+### Visor de Modelos 3D e Inspector de Marcadores (`.glb` / `.gltf` / `.obj`)
+
+Diseñas tus niveles y modelos en **Blender**, **Blockbench** o **TrenchBroom**, los importas con **Tools → Import 3D Model (.glb/.gltf/.obj)…** (que los copia a `assets/models/` y los abre) y los inspeccionas en **`ModelPreviewEditor`**:
+
+- **Viewport 3D interactivo (`Viewport3D`):** renderizado acelerado por hardware `egui_glow` (sombreado sólido + *wireframe*, cuadrícula XZ, ejes XYZ, vista lateral 2.5D y marcadores) con *fallback* automático por software.
+- **Inspección completa de geometría:** formato (`GLB`/`glTF`/`OBJ`), tamaño de archivo, mallas, vértices y triángulos, caja envolvente (`W×H×D`), materiales PBR y animaciones.
+- **Inspector de nodos y marcadores (`spawn_*`, `collider_*`):** muestra los *empties* y colisionadores del `.glb` con `(x, y, z)`, escala y `extras`, junto al botón **`Copy spawn_from_glb Snippet`** y **`Open External`** / **`↻ Reload`**.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-model-preview.png"
+    alt="Visor de modelos 3D e inspector de marcadores de Divyr Studio abierto sobre level1.glb"
+  />
+  <figcaption>
+    <strong>3D Model Previewer</strong> abierto sobre <code>examples/platformer_25d_demo/assets/models/level1.glb</code>: vista orbital sólida + wireframe con ejes, cuadrícula, puntos de marcador <code>spawn_*</code> / <code>collider_*</code> e inspector lateral con snippet <code>spawn_from_glb</code>.
+  </figcaption>
+</figure>
+
+---
+
+## Editor de Código Python, Shaders GLSL y Consola
+
+El editor de código ofrece resaltado de sintaxis inspirado en *One Dark / Zed* con reconocimiento específico de toda la API 2D/2.5D/3D de `divyr` (`Process`, `Process3D`, `Camera3D`, `Light3D`, `FogConfig`, `BoxCollider`, `load_model`, `load_shader`, `raycast`, `collision_3d`, `spawn_from_glb`, `load_ui`, etc.), numeración de líneas, deshacer/rehacer (<kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd>) y análisis estático con `ruff` (<kbd>F7</kbd>).
+
+Además incluye soporte de primera clase para **shaders GLSL 330 de Raylib**:
+- Crea shaders iniciales desde **File → New File → GLSL Vertex Shader (.vs)…** o **GLSL Fragment Shader (.fs)…**, o abre uno existente con **Tools → Open GLSL Shader…**.
+- Resaltado sintáctico dedicado (`#version`, tipos `vec2/3/4`, `mat4`, `sampler2D`, palabras clave `uniform`/`in`/`out`/`discard` y funciones integradas como `texture`, `mix`, `smoothstep`).
+- **Hot-reload automático al guardar**: al pulsar <kbd>Ctrl</kbd>+<kbd>S</kbd> en un `.vs`/`.fs`/`.glsl` durante una sesión de depuración IPC, `divyr-studio` envía automáticamente `reload_shader` al motor en ejecución.
+
+La **Consola** inferior captura `stdout` y `stderr` del motor en tiempo real y convierte automáticamente los *tracebacks* de Python en **enlaces clicables** que abren el archivo y saltan directamente a la línea del error.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-code-editor.png"
+    alt="Editor de código Python en Divyr Studio"
+  />
+  <figcaption>
+    Editor de código Python abierto sobre un script de juego, mostrando resaltado sintáctico y estado de guardado por pestaña.
+  </figcaption>
+</figure>
+
+---
+
+## Editor FPG (`.dfpg`), Pixel Art y Visor de Texturas
+
+### Editor FPG y Puntos de Control
+
+El **Editor FPG** gestiona tus librerías gráficas `.dfpg/` (`atlas.json` + PNGs) tanto para juegos 2D como para *sprites* 2.5D (`quad_upright`/`billboard`) y paneles UI 9-slice:
+
+- Importa imágenes PNG individuales o recorta automáticamente regiones `[x, y, w, h]` desde *spritesheets*.
+- Asigna IDs únicos (`>= 1`), alias legibles (`"player_ship"`, `"coin_0"`) y valida en tiempo real duplicados o recortes fuera de límites.
+- Haz clic sobre el lienzo ampliado del sprite para colocar el **punto de control `0`** (pivote/origen) y puntos adicionales `1..N` consultables con `self.get_point(n)`.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-fpg-editor.png"
+    alt="Editor FPG de Divyr Studio mostrando la lista de sprites, lienzo ampliado y puntos de control"
+  />
+  <figcaption>
+    Editor FPG abierto sobre <code>sprites.dfpg</code>: lista de gráficos con alias/ID, vista ampliada del sprite seleccionado y edición interactiva de puntos de control.
+  </figcaption>
+</figure>
+
+### Editor de Pixel Art y Visor de Texturas de Alta Resolución
+
+Al abrir cualquier imagen `.png` de hasta `512×512` píxeles —o al crear una nueva desde **Tools → New Pixel Art Image…**— se abre el **Editor de Pixel Art** integrado (13 herramientas, paletas retro `Divyr32`/`Pico8`/`Endesga32`, pinceles, simetría, cuadrícula e historial completo de *Undo/Redo*).
+
+Para **texturas 3D de gran resolución** (`> 512×512`) o formatos no-PNG (**`JPG`**, **`JPEG`**, **`BMP`**, **`TGA`**), `divyr-studio` abre automáticamente el **Visor de Texturas** (`TexturePreviewEditor`), mostrando dimensiones, formato, tamaño en disco, zoom fluido, botón **`Open External`** y acceso opcional **`Edit in Pixel Art`** si el archivo es PNG.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-pixel-art-editor.png"
+    alt="Editor de Pixel Art de Divyr Studio con paleta, herramientas y lienzo con cuadrícula"
+  />
+  <figcaption>
+    Editor de Pixel Art integrado editando un sprite PNG con cuadrícula de píxeles, paletas predefinidas y herramientas de dibujo.
+  </figcaption>
+</figure>
+
+---
+
+## Editor de Tilemaps, Sintetizador Retro SFX y Visual UI Builder
+
+### Editor de Tilemaps (`*.tilemap.json`)
+
+Abre cualquier archivo <span class="divyr-badge divyr-badge--map">[MAP]</span> o créalo desde **Tools → New Tilemap…**: selecciona un FPG de tilesets, pinta sobre la rejilla, configura múltiples capas con `parallax_x`, `parallax_y` y `solid`, y guarda en JSON compatible con `divyr.Tilemap.load()`.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-tilemap-editor.png"
+    alt="Editor de Tilemaps de Divyr Studio abierto sobre un nivel de plataformas"
+  />
+  <figcaption>
+    Editor de Tilemaps editando el mapa de <code>platformer_demo</code> con selector de tiles desde el FPG, gestión de capas y propiedades de paralaje y solidez.
+  </figcaption>
+</figure>
+
+### Sintetizador Retro SFX (`SFX Synth`) y Visor de Audio
+
+Desde **Tools → Retro SFX Synthesizer** genera efectos arcade `.wav` (44.1 kHz) con 7 presets (`Laser`, `Jump`, `Coin`, `Explosion`, `Powerup`, `Hit`, `Blip`), 5 formas de onda y envolvente ADSR, listos para reproducir en 2D o con atenuación espacial 3D (`position_3d`).
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-sfx-synth.png"
+    alt="Sintetizador retro SFX de Divyr Studio con presets, parámetros de onda y exportación WAV"
+  />
+  <figcaption>
+    Sintetizador Retro SFX integrado: elige un preset arcade, ajusta la síntesis en tiempo real y exporta el <code>.wav</code> a tu proyecto.
+  </figcaption>
+</figure>
+
+### Visual UI Builder (`.dui` + `.dcss`)
+
+Al abrir un archivo <span class="divyr-badge divyr-badge--ui">[UI]</span> se despliega el **UI Editor** impulsado por `taffy`, compatible con HUDs y menús tanto sobre juegos 2D como sobre escenas 2.5D y 3D, con recarga en caliente (`reload_ui`) al guardar:
+
+<Tabs>
+  <TabItem label="Visual Builder (3 paneles)">
+    - **Panel izquierdo**: Jerarquía DOM del `.dui` + Paleta de widgets (`<box>`, `<label>`, `<button>`, `<image>`, `<progress>`, `<input>`, `<slider>`, `<scroll>`).
+    - **Lienzo central**: Vista previa viva con conmutador **`[ Edit | Interact ]`** para seleccionar nodos o probar clics, hover, sliders y scroll directamente en el IDE.
+    - **Inspector derecho**: Atributos, selector visual de sprites `.dfpg`, editor Flexbox/CSS con destino **`[ Inline style | .dcss #id rule ]`** y deshacer.
+
+    <figure class="divyr-shot">
+      <img
+        src="/screenshots/ide-ui-builder.png"
+        alt="Visual UI Builder de 3 paneles en Divyr Studio abierto sobre hud.dui"
+      />
+      <figcaption>
+        Modo <strong>Visual Builder</strong> de <code>UiEditor</code> sobre <code>examples/ui_demo/assets/ui/hud.dui</code>.
+      </figcaption>
+    </figure>
+  </TabItem>
+
+  <TabItem label="Split Code y Code">
+    Cambia al modo **Split Code** (código `.dui`/`.dcss` resaltado + vista previa sincronizada) o **Code** a pantalla completa para editar marcado y estilos manualmente.
+
+    <figure class="divyr-shot">
+      <img
+        src="/screenshots/ide-ui-split-preview.png"
+        alt="UiEditor en modo Split Code mostrando código .dui/.dcss y vista previa en vivo"
+      />
+      <figcaption>
+        Modo <strong>Split Code</strong> combinando edición directa de <code>.dui</code> / <code>.dcss</code> junto a la previsualización <code>taffy</code> en tiempo real.
+      </figcaption>
+    </figure>
+  </TabItem>
+</Tabs>
+
+---
+
+## Depurador en Vivo e Inspector IPC v1.3 (`Processes` + `UI Tree` + `3D Scene`)
+
+Cuando ejecutas tu juego en modo depuración (<kbd>F6</kbd>) o te conectas a un motor lanzado con `--debug-port 19890`, el panel **Live Debugger** establece una conexión JSON-RPC 2.0 v1.3 no bloqueante y muestra el modo activo (`2D` / `2.5D` / `3D`) y el backend (`raylib` / `headless`):
+
+- **Control temporal**: **Pause** (<kbd>F9</kbd>), **Resume** (<kbd>F9</kbd>) y **Step Frame** (<kbd>F10</kbd>).
+- **Telemetría en tiempo real**: gráficas *sparkline* de FPS, `logic_ms`, `render_ms`, `ui_ms`, más insignias 3D/física de **`draw_calls`**, **`triangles`** y **`physics_ms`** (medición real de `pymunk` / `rapier3d`).
+- **Pestaña `Processes` (con edición en vivo):** árbol jerárquico de procesos vivos; permite **arrastrar y editar en tiempo real** `x`, `y`, `z`, `rx`, `ry`, `rz`, `scale`, `angle` y `visible` (enviando `set_process_transform` al motor en ejecución), inspeccionar `locals` y enviar señales (`S_KILL`, `S_FREEZE`, `S_SLEEP`, `S_WAKEUP`).
+- **Pestaña `UI Tree`**: inspecciona documentos `"logical"` y `"window"`, modelo de caja, `computed_style`, `value`, `scroll_offset`, resaltado en vivo (`highlight_ui_node`) y edición de estilos inline (`set_ui_inline_style`).
+- **Pestaña `3D Scene`**: muestra la `Camera3D` activa, el listado de `Light3D`, niebla (`fog`), contadores de **`lights_2d_count`**, **`physics_2d_bodies`** y **`physics_3d_bodies`**, botón **Reload Shaders**, casillas de **Debug Draw 3D en vivo** (**`Wireframe`**, **`Colliders`**, **`Grid`**, **`Axes`**, **`Raycasts`**) y casillas de **Post-Procesado en vivo** (`bloom`, `crt`, `vignette`, `chromatic_aberration`, `cel_shading`, `dof` mediante `set_post_effects`).
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-debugger-inspector.png"
+    alt="Panel Live Debugger e Inspector IPC de Divyr Studio conectado a un juego en ejecución"
+  />
+  <figcaption>
+    Panel <strong>Live Debugger</strong> conectado por IPC v1.3 mostrando estado de conexión, telemetría en tiempo real e inspección/edición en vivo de procesos, UI, post-procesado y escena 3D.
+  </figcaption>
+</figure>
+
+---
+
+## Asistente de Exportación (PyInstaller, Nuitka y `.deb`)
+
+Abre el asistente desde **File → Export Project…** o **Project → Export Executable / .deb…** (<kbd>Ctrl</kbd>+<kbd>E</kbd>):
+
+- **Backends soportados**: **PyInstaller** (empaquetado rápido con `--collect-all raylib`, `--collect-all pyray`, `--hidden-import _cffi_backend`, `--collect-all PIL`) y **Nuitka** (compilación nativa). Si tu proyecto declara `pymunk` o `rapier3d` en `dependencies`, el exportador añade automáticamente las banderas de recolección de `pymunk` / `rapier3d` + `numpy`.
+- **Plataformas destino**: **Linux** y **Windows**, con `--onefile`, modo sin consola (`--windowed`), inclusión automática de `assets/`, `divyr.toml` y carpetas opcionales `ui/`, `models/`, `shaders/`, `scenes/`, más todas las dependencias declaradas en `divyr.toml` o `requirements.txt`.
+- **Generación de paquete `.deb` para Linux**: produce un instalador Ubuntu/Debian completo con dependencias runtime de OpenGL/GLFW/X11/audio, acceso directo `.desktop`, AppStream MetaInfo e icono personalizado.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-export-wizard.png"
+    alt="Asistente de Exportación de Divyr Studio con opciones de PyInstaller, Nuitka y paquete .deb"
+  />
+  <figcaption>
+    Modal <strong>Export Wizard</strong> permitiendo configurar PyInstaller o Nuitka, carpeta de salida, inclusión de assets 2D/3D y empaquetado <code>.deb</code>.
+  </figcaption>
+</figure>
+
+---
+
+## Resumen de atajos de teclado
+
+| Atajo | Acción |
+| :--- | :--- |
+| <kbd>F5</kbd> | Ejecutar juego (**Run Game**) / Reanudar si está pausado |
+| <kbd>F6</kbd> / <kbd>Ctrl</kbd>+<kbd>F5</kbd> | Depurar juego con servidor IPC v1.3 (**Debug Game**) |
+| <kbd>Shift</kbd>+<kbd>F5</kbd> | Detener juego (**Stop Game**) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd> | Reiniciar juego (**Restart Game**) |
+| <kbd>F9</kbd> / <kbd>F10</kbd> | Pausar/Reanudar IPC · Avanzar 1 fotograma (**Step Frame**) |
+| <kbd>F7</kbd> | Analizar (Lint) el archivo Python activo con `ruff` |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Guardar editor activo (con hot-reload UI/GLSL) / Guardar todos |
+| <kbd>Ctrl</kbd>+<kbd>N</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | Nuevo archivo / Nuevo proyecto |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> / <kbd>Ctrl</kbd>+<kbd>E</kbd> | Abrir proyecto / Abrir asistente de exportación |
+| <kbd>Ctrl</kbd>+<kbd>W</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> | Cerrar pestaña / Cerrar proyecto |
+| <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F1</kbd> | Refrescar explorador / Ver lista de atajos |

@@ -1,0 +1,34 @@
+<ui>
+  <link rel="stylesheet" href="hud.dcss" />
+
+  <panel id="top-hud">
+    <panel id="title-row">
+      <label id="arena-title">STYX ARENA</label>
+      <label id="wave-label" bind="wave_text">OLEADA 1</label>
+    </panel>
+    <label id="hp-label" bind="hp_text">VIDA: 100 / 100</label>
+    <label id="boons-label" bind="boons_text">Bendiciones: Ninguna</label>
+  </panel>
+
+  <panel id="controls-hud">
+    <label class="ctrl-line">WASD: Mover  |  SPACE: Dash (i-frames)</label>
+    <label class="ctrl-line">J / Click I: Combo  |  K / Click D: Conjuro</label>
+    <label class="ctrl-line">TAB: Modo Turn()  |  1/2/3: Bendicion  |  R: Reiniciar</label>
+  </panel>
+
+  <label id="turn-badge" bind="turn_text"></label>
+
+  <panel id="narrator-box">
+    <label id="narrator-speaker" bind="narrator_speaker">EL NARRADOR</label>
+    <label id="narrator-text" bind="narrator_text">Las losas del Estigia tiemblan bajo tus pasos...</label>
+  </panel>
+
+  <panel id="boon-modal">
+    <label id="boon-header">ALTAR OLIMPICO — ELIGE UNA BENDICION (1 / 2 / 3 o Click)</label>
+    <panel id="boon-cards">
+      <button id="boon-zeus" class="boon-card">[1] RAYO DE ZEUS — Tu Dash libera una descarga electrica en area.</button>
+      <button id="boon-hestia" class="boon-card">[2] LLAMAS DE HESTIA — +35% dano en espada y quemadura ignea.</button>
+      <button id="boon-athena" class="boon-card">[3] EGIDA DE ATENEA — Conjuro perforante, -30% dano y +25 vida.</button>
+    </panel>
+  </panel>
+</ui>

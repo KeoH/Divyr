@@ -1,0 +1,381 @@
+---
+title: Juegos 3D con Process3D, Luces y .glb
+description: Aprende a crear juegos 3D completos en Divyr v0.6.0 sobre Raylib con Process3D, modelos .glb y escenas *.scene.json, Camera3D orbital/FPS, iluminación Light3D, FogConfig, VFX (ParticleEmitter, vignette, hit_stop), CollisionSystem3D y depuración Scene3D v1.3.
+---
+
+import { Steps, Aside, Tabs, TabItem, FileTree, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr v0.6.0" variant="tip" /> <Badge text="Modo 3D" variant="note" /> <Badge text="Raylib + IPC v1.3" variant="success" />
+
+En **Divyr v0.6.0**, crear un juego 3D estilizado o una mazmorra *low-poly* sigue exactamente la misma filosofía DIV que un juego 2D: cada actor (héroe, enemigo, reliquia, proyectil) es un proceso autónomo **`Process3D`** con su generador `main()` y `yield frame()`.
+
+En este tutorial analizaremos la arquitectura completa de **`examples/dungeon_3d_demo/`** (*Obsidian Crypt 3D*): una arena 3D con modelos `.glb`, cámara orbital en tercera persona, deslizamiento contra muros por `raycast()`, múltiples luces dinámicas (`Light3D`), niebla atmosférica (`FogConfig`), audio posicional 3D y HUD declarativo `.dui`.
+
+---
+
+## 1. Configuración del proyecto 3D (`divyr.toml`)
+
+<FileTree>
+- dungeon_3d_demo/
+  - **divyr.toml** Configurado con `mode = "3d"` y `[render3d]`
+  - **main.py** Arena 3D, `HeroKnight`, `SentinelEnemy`, `RelicPickup`, `Hud3D`
+  - assets/
+    - models/
+      - **dungeon.glb** Escenario + `collider_*`, `spawn_player`, `spawn_coin_*`, `spawn_enemy_*`, `spawn_light_*`
+      - **hero_knight.glb** Modelo 3D del jugador
+      - **enemy_sentinel.glb** Modelo 3D del centinela
+      - **relic_gem.glb** Modelo 3D de la reliquia coleccionable
+    - ui/
+      - **hud.dui**
+      - **hud.dcss**
+    - sfx/
+      - pickup.wav, dash.wav, hurt.wav, win.wav
+</FileTree>
+
+```toml title="examples/dungeon_3d_demo/divyr.toml"
+[project]
+name = "dungeon_3d_demo"
+version = "0.1.0"
+divyr_version = ">=0.6.0"
+resolution = [640, 360]
+fps = 60
+entry_point = "main.py"
+window_title = "Obsidian Crypt 3D — Divyr 3D Arena Demo"
+scale = 2
+mode = "3d"
+backend = "auto"
+
+[render3d]
+fov = 60.0
+near = 0.1
+far = 160.0
+ambient_color = [36, 40, 62]
+msaa = true
+vsync = true
+```
+
+---
+
+## 2. Modelos `.glb`, mallas procedimentales y `Process3D`
+
+Un `Process3D` puede renderizar tanto **modelos externos** (`.glb`, `.gltf`, `.obj` cargados una vez con `load_model()`) como **primitivas procedimentales** (`create_cube_model()`, `create_sphere_model()`, `create_cylinder_model()`, `create_plane_model()`).
+
+<Tabs>
+  <TabItem label="Modelos .glb (recomendado)">
+
+```python
+from divyr import GlbMarker, Process3D, SphereCollider, frame, load_model
+import math
+
+relic_model = load_model("assets/models/relic_gem.glb")
+
+
+class RelicPickup(Process3D):
+    """Reliquia 3D giratoria con colisionador esférico y sombra en el suelo."""
+
+    def __init__(self, marker: GlbMarker) -> None:
+        super().__init__(
+            x=marker.x,
+            y=marker.y,
+            z=marker.z,
+            model=relic_model,
+            blob_shadow=True,
+            blob_shadow_radius=0.4,
+            collider=SphereCollider(radius=0.65, is_trigger=True),
+        )
+        self.base_y = marker.y
+
+    def main(self):
+        t = 0
+        while True:
+            self.ry = (self.ry + 2.4) % 360.0  # Alias: self.yaw
+            self.y = self.base_y + math.sin(t * 0.08) * 0.18
+            t += 1
+            yield frame()
+```
+
+  </TabItem>
+  <TabItem label="Primitivas procedimentales">
+
+```python
+from divyr import BoxCollider, Process3D, create_cube_model, frame
+
+
+class Crate3D(Process3D):
+    """Caja 3D rápida sin necesidad de modelar un .glb externo."""
+
+    def __init__(self, x: float, y: float, z: float) -> None:
+        super().__init__(
+            x=x,
+            y=y,
+            z=z,
+            model=create_cube_model(size=(1.2, 1.2, 1.2), color=(190, 130, 75)),
+            collider=BoxCollider(size=(1.2, 1.2, 1.2)),
+        )
+
+    def main(self):
+        while True:
+            self.ry = (self.ry + 0.8) % 360.0
+            yield frame()
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="tip" title="Reutiliza siempre las instancias de Model">
+  Igual que con `load_fpg()`, llama a `load_model("assets/models/enemy_sentinel.glb")` **una sola vez** al iniciar la escena o en tu `Director` y pasa ese objeto `Model` a todos los procesos que lo compartan. Así solo existe una copia de la malla en VRAM.
+</Aside>
+
+---
+
+## 3. Iluminación múltiple (`Light3D`), Niebla (`FogConfig`) y Shaders GLSL
+
+En `dungeon_3d_demo`, la atmósfera de cripta combina cuatro elementos configurados en `CryptWorld`:
+
+1. **`Skybox`:** cielo nocturno oscuro en gradiente (`top_color` → `bottom_color`).
+2. **Luz ambiental + direccional (`Light3D`):** luz de luna azulada sobre toda la arena.
+3. **Luces puntuales desde marcadores `.glb` (`spawn_light_*`):** cada pilar de la cripta tiene un brasero que instancia una luz puntual cálida (`kind="point"`, `range=14.0`).
+4. **Niebla por distancia (`FogConfig`):** difumina el horizonte y añade profundidad inmediata.
+
+```python title="Configuración de escena 3D e iluminación desde marcadores .glb"
+from divyr import (
+    Camera3D,
+    FogConfig,
+    GlbMarker,
+    Light3D,
+    Process,
+    Skybox,
+    add_light,
+    clear_lights,
+    clear_static_colliders,
+    frame,
+    set_camera_3d,
+    set_fog,
+    set_skybox,
+    spawn_from_glb,
+)
+
+
+class CryptWorld(Process):
+    def main(self):
+        clear_static_colliders()
+        clear_lights()
+
+        set_skybox(Skybox(top_color=(10, 12, 24), bottom_color=(24, 28, 48)))
+        add_light(Light3D(kind="ambient", color=(48, 52, 78), intensity=0.55, name="crypt_ambient"))
+        add_light(
+            Light3D(
+                kind="directional",
+                direction=(-0.3, -1.0, -0.4),
+                color=(175, 195, 255),
+                intensity=0.8,
+                name="moonlight",
+            )
+        )
+        set_fog(FogConfig(enabled=True, color=(14, 16, 26), density=0.022, start=10.0, end=42.0))
+
+        cam = Camera3D(position=(0.0, 6.5, 16.0), target=(0.0, 0.9, 8.0), fov=60.0)
+        set_camera_3d(cam)
+
+        CryptArena()  # Process3D con el modelo estático dungeon.glb
+
+        def spawn_brazier_light(m: GlbMarker) -> None:
+            add_light(
+                Light3D(
+                    kind="point",
+                    position=m.position,
+                    color=(255, 170, 75),
+                    intensity=1.2,
+                    range=14.0,
+                    name=m.name,
+                )
+            )
+
+        spawn_from_glb(
+            "assets/models/dungeon.glb",
+            mapping={
+                "spawn_player": lambda m: HeroKnight(m, cam),
+                "spawn_coin_": RelicPickup,
+                "spawn_enemy_": SentinelEnemy,
+                "spawn_light_": spawn_brazier_light,
+            },
+            create_colliders=True,
+        )
+
+        while True:
+            yield frame()
+```
+
+### Shaders GLSL personalizados con hot-reload
+
+Si deseas un acabado estilizado (por ejemplo *cel-shading*, contorno o brillo animado), guarda tus archivos `.vs` / `.fs` en `assets/shaders/` y asígnalos a cualquier `Process3D`:
+
+```python
+from divyr import load_shader
+
+toon_shader = load_shader(
+    vs_path="assets/shaders/toon.vs",
+    fs_path="assets/shaders/toon.fs",
+    name="toon",
+)
+self.shader = toon_shader
+```
+
+Al guardar un archivo `.vs`, `.fs` o `.glsl` en **Divyr Studio** mientras depuras (<kbd>F6</kbd>), el IDE envía automáticamente el comando IPC `reload_shader` para recompilar el shader en caliente sin reiniciar el juego.
+
+---
+
+## 4. Movimiento relativo a la cámara, `Camera3D` y colisiones 3D
+
+`Camera3D` ofrece tres modos listos para usar:
+
+- **Orbital / Tercera Persona (`cam.orbit(target, yaw_deg, pitch_deg, distance, look_offset=...)`)**: usado en `dungeon_3d_demo`.
+- **Seguimiento suavizado (`cam.follow(target, offset=..., look_offset=..., smoothing=0.15)`)**: usado en `platformer_25d_demo`.
+- **Primera Persona (`cam.fps_look(origin, yaw_deg, pitch_deg)`)**: combínalo con `lock_cursor(True)` y `dx, dy = mouse_delta()` para *first-person shooters* o exploración en primera persona.
+
+### Controlador `HeroKnight` con deslizamiento en muros (`raycast`) y audio 3D
+
+Al separar el desplazamiento en los ejes `X` y `Z` con `raycast()`, el personaje se desliza suavemente a lo largo de muros y pilares sin quedarse enganchado:
+
+```python title="HeroKnight en examples/dungeon_3d_demo/main.py"
+import math
+from divyr import (
+    Camera3D,
+    CapsuleCollider,
+    GlbMarker,
+    Process3D,
+    S_KILL,
+    Vec3,
+    frame,
+    key,
+    key_pressed,
+    play_sound,
+    raycast,
+    signal,
+)
+
+
+class HeroKnight(Process3D):
+    MOVE_SPEED = 0.15
+    DASH_SPEED = 0.34
+
+    def __init__(self, marker: GlbMarker, camera: Camera3D) -> None:
+        super().__init__(
+            x=marker.x,
+            y=marker.y,
+            z=marker.z,
+            model=STATE.hero_model,
+            blob_shadow=True,
+            blob_shadow_radius=0.48,
+            collider=CapsuleCollider(radius=0.45, height=1.2),
+            priority=10,
+        )
+        self.camera = camera
+        self.orbit_yaw = 0.0
+        self.dash_frames = 0
+        self.dash_cooldown = 0
+
+    def _try_move(self, dx: float, dz: float) -> None:
+        if abs(dx) > 1e-5:
+            hit_x = raycast(self.position, Vec3(1.0 if dx > 0 else -1.0, 0.0, 0.0), max_distance=0.58 + abs(dx), ignore=self)
+            if hit_x is None:
+                self.x = max(-10.8, min(10.8, self.x + dx))
+
+        if abs(dz) > 1e-5:
+            hit_z = raycast(self.position, Vec3(0.0, 0.0, 1.0 if dz > 0 else -1.0), max_distance=0.58 + abs(dz), ignore=self)
+            if hit_z is None:
+                self.z = max(-10.8, min(10.8, self.z + dz))
+
+    def main(self):
+        while True:
+            # Rotación orbital de cámara con Q / E
+            if key("q"):
+                self.orbit_yaw -= 2.2
+            if key("e"):
+                self.orbit_yaw += 2.2
+
+            in_x = (1.0 if key("d") or key("right") else 0.0) - (1.0 if key("a") or key("left") else 0.0)
+            in_z = (1.0 if key("s") or key("down") else 0.0) - (1.0 if key("w") or key("up") else 0.0)
+
+            if self.dash_cooldown > 0:
+                self.dash_cooldown -= 1
+            if key_pressed("space") and self.dash_cooldown <= 0:
+                self.dash_frames = 10
+                self.dash_cooldown = 36
+                play_sound(STATE.sfx["dash"], volume=0.55, position_3d=self.position, max_distance=30.0)
+
+            speed = self.DASH_SPEED if self.dash_frames > 0 else self.MOVE_SPEED
+            if self.dash_frames > 0:
+                self.dash_frames -= 1
+
+            # Convertir la entrada en movimiento relativo al ángulo de la cámara
+            if in_x != 0.0 or in_z != 0.0:
+                norm = math.hypot(in_x, in_z)
+                in_x /= norm
+                in_z /= norm
+                rad = math.radians(self.orbit_yaw)
+                cos_y, sin_y = math.cos(rad), math.sin(rad)
+                world_dx = (in_x * cos_y + in_z * sin_y) * speed
+                world_dz = (-in_x * sin_y + in_z * cos_y) * speed
+                self._try_move(world_dx, world_dz)
+                self.ry = math.degrees(math.atan2(-world_dx, -world_dz))
+
+            # Mantener al caballero sobre el suelo o la tarima central
+            gy = self.ground_y(max_distance=6.0)
+            if gy is not None:
+                self.y = gy + 0.52
+
+            # Recoger reliquias 3D
+            relic = self.collision_3d(RelicPickup)
+            if relic is not None:
+                play_sound(STATE.sfx["pickup"], volume=0.62, position_3d=relic.position, max_distance=30.0)
+                signal(relic, S_KILL)
+                STATE.relics += 1
+                STATE.score += 250
+
+            # Actualizar cámara orbital alrededor del jugador
+            self.camera.orbit(
+                self.position,
+                yaw_deg=self.orbit_yaw,
+                pitch_deg=30.0,
+                distance=10.5,
+                look_offset=(0.0, 0.9, 0.0),
+            )
+            yield frame()
+```
+
+---
+
+## 5. Depuración 3D en vivo (`Scene 3D` y `set_debug_draw_3d`)
+
+Al ejecutar tu juego con **Debug** (<kbd>F6</kbd>) en `divyr-studio` (o `--debug-port 19890`), la pestaña **Scene 3D** del Live Debugger te permite:
+
+- Inspeccionar en vivo la posición/objetivo/FOV de `Camera3D`, la lista de luces `Light3D`, la niebla `FogConfig` y el conteo de `draw_calls` y `triangles`.
+- Activar o desactivar al vuelo capas visuales de depuración (`wireframe`, `colliders`, `grid`, `axes`, `raycasts`) — o hacerlo directamente desde Python:
+
+```python
+from divyr import set_debug_draw_3d
+
+# Mostrar colisionadores AABB, cuadrícula XZ y rayos durante el desarrollo
+set_debug_draw_3d(colliders=True, grid=True, axes=True, raycasts=True)
+```
+
+### Ejecutar y probar `dungeon_3d_demo`
+
+```bash
+# Ejecutar en ventana con Raylib (GPU OpenGL)
+uv run --project engine divyr run examples/dungeon_3d_demo
+
+# Validar 120 fotogramas en modo headless (sin GPU ni display)
+uv run --project engine divyr run examples/dungeon_3d_demo --headless --max-frames 120
+```
+
+<Aside type="tip" title="VFX, Post-FX y Scene3DEditor en dungeon_3d_demo">
+  La demo incluye `scenes/dungeon.scene.json` listo para abrir en el **Scene3DEditor** de Divyr Studio e integra `add_effect("vignette")`, `ParticleEmitter(mode="3d")`, `self.flash()`, `camera_shake()` y `hit_stop(4)` en impulsos *dash*, recogida de reliquias e impactos.
+</Aside>
+
+---
+
+### Siguiente paso
+
+Aprende a añadir post-procesado en 1 línea, iluminación 2D y físicas rígidas `pymunk`/`rapier3d` en [**VFX, Shaders, Iluminación 2D/3D y Físicas**](/tutoriales/vfx-shaders-y-fisicas/), o consulta el catálogo completo de clases 3D, `*.scene.json` y comandos IPC v1.3 en [**API 3D, Escenas `.scene.json` e IPC v1.3**](/referencia/api-3d-e-ipc/).

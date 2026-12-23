@@ -1,0 +1,7 @@
+<ui>
+  <link rel="stylesheet" href="hd_banner.dcss" />
+
+  <box id="hd-badge" class="hd-pill">
+    <label id="hd-label" class="hd-text">HD WINDOW UI • {{ player_name }} • {{ speed_pct }}%</label>
+  </box>
+</ui>

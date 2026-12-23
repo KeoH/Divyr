@@ -1,0 +1,12 @@
+[project]
+name = "ui_demo"
+version = "0.1.0"
+divyr_version = ">=0.1.0"
+resolution = [
+    640,
+    480,
+]
+fps = 60
+entry_point = "main.py"
+window_title = "Divyr UI Toolkit Demo"
+scale = 2

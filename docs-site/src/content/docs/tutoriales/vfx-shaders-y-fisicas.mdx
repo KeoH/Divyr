@@ -1,0 +1,269 @@
+---
+title: VFX, Shaders, Iluminación 2D/3D y Físicas
+description: Domina los efectos visuales y game feel de Divyr v0.6.0 — post-procesado en 1 línea (bloom, crt, vignette, cel_shading, dof), ParticleEmitter, tween, hit_stop, camera_shake, iluminación 2D Light2D, físicas pymunk/rapier3d y escenas declarativas *.scene.json.
+---
+
+import { Steps, Aside, Tabs, TabItem, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr v0.6.0" variant="tip" /> <Badge text="VFX & Shaders" variant="note" /> <Badge text="pymunk + rapier3d" variant="success" />
+
+Un juego memorable no depende solo de sus mecánicas base: el acabado visual, la iluminación atmosférica, las partículas y la respuesta táctil (*game feel*) transforman un prototipo en un producto profesional.
+
+En **Divyr v0.6.0** todas estas capacidades están integradas de forma limpia sobre **Raylib** sin romper la simplicidad de `Process`, `Process3D` y `yield frame()`.
+
+---
+
+## 1. Post-procesado de pantalla completa en 1 línea
+
+Divyr incluye una cadena *ping-pong* de `RenderTexture2D` en `RaylibBackend` con **6 shaders GLSL 330 *preset*** listos para activar con `add_effect()` (y también alternables en vivo desde la pestaña **`3D Scene`** del Live Debugger mediante IPC v1.3 `set_post_effects`):
+
+| Preset | Shader incluido | Parámetros habituales y uso |
+| :--- | :--- | :--- |
+| `"bloom"` | `bloom.fs` | `intensity=0.6`, `threshold=0.65` — halo luminoso para láseres, magia, neones o antorchas. |
+| `"crt"` | `crt.fs` | Líneas de escaneo y curvatura retro para juegos arcade 2D o estilo Modo 8. |
+| `"vignette"` | `vignette.fs` | `intensity=0.35..0.5` — oscurecimiento cinematográfico de bordes (usado en `platformer_25d_demo` y `dungeon_3d_demo`). |
+| `"chromatic_aberration"` | `chromatic_aberration.fs` | Desfase RGB en impactos fuertes, explosiones o baja salud. |
+| `"cel_shading"` | `cel_shading.fs` | Bandas de color estilizadas tipo *toon* para modelos 3D *low-poly*. |
+| `"dof"` | `dof.fs` | Profundidad de campo (*Depth of Field*) estilo *HD-2D* / *Octopath Traveler*. |
+
+```python title="Activar y gestionar efectos de post-procesado"
+from divyr import add_effect, clear_effects, get_effects, remove_effect
+
+# Activar una cadena de efectos (se aplican en orden)
+add_effect("bloom", intensity=0.55, threshold=0.65)
+add_effect("vignette", intensity=0.40)
+
+print(get_effects())  # ['bloom', 'vignette']
+
+# Quitar un efecto concreto o limpiar toda la pila al cambiar de nivel
+remove_effect("bloom")
+clear_effects()
+```
+
+---
+
+## 2. Game Feel: `ParticleEmitter`, `flash()`, `hit_stop()`, `camera_shake()` y `tween()`
+
+### Emisor de partículas con *object pooling* (`ParticleEmitter`)
+
+En lugar de crear 500 procesos Python con `yield frame()` para chispas o polvo, usa `ParticleEmitter`, que reutiliza un *pool* fijo en memoria tanto en **2D** como en **3D**:
+
+```python title="Emisor de partículas 3D usado en platformer_25d_demo y dungeon_3d_demo"
+from divyr import ParticleEmitter
+
+particles = ParticleEmitter(
+    mode="3d",                  # "2d" o "3d"
+    max_particles=160,
+    speed=(1.8, 4.8),
+    spread=360.0,
+    gravity=-4.5,
+    drag=0.98,
+    lifetime=(0.25, 0.60),
+    size_start=0.20,
+    size_end=0.05,
+    color_start=(255, 220, 95),
+    color_end=(140, 80, 255),
+    alpha_start=255,
+    alpha_end=0,
+)
+
+# Emitir un estallido en cualquier coordenada del mundo
+particles.emit(16, x=self.x, y=self.y, z=self.z)
+```
+
+### Destellos de impacto, intercambio de paleta, *hit-stop* y *camera shake*
+
+Tanto `Process` como `Process3D` incluyen efectos por instancia que se actualizan automáticamente en el planificador:
+
+```python title="Respuesta de impacto profesional en 4 líneas"
+from divyr import camera_shake, hit_stop
+
+# 1. Destello blanco o rojo durante 6 fotogramas (shader hit_flash.fs)
+self.flash(frames=6, color=(255, 95, 110))
+
+# 2. Sacudida amortiguada de cámara (funciona en Camera 2D y Camera3D)
+camera_shake(intensity=0.35, duration_frames=12, decay=0.9)
+
+# 3. Pausa breve de impacto: congela lógica y física pero mantiene render, shake, partículas y UI
+hit_stop(3)
+
+# 4. Intercambio de paleta en GPU (palette_swap.fs) para variantes de enemigos
+self.palette_swap({(80, 225, 255): (255, 90, 120)})
+```
+
+### Interpolaciones suaves con corrutinas (`yield from self.tween(...)`)
+
+`tween()` encaja de forma natural en el flujo `yield frame()` sin temporizadores manuales:
+
+```python title="Animación de aparición con curva ease_out_back"
+class PowerUp(Process):
+    def main(self):
+        self.graph = "powerup"
+        self.size = 10.0
+        # Crece con rebote elástico durante 18 fotogramas
+        yield from self.tween("size", 100.0, duration_frames=18, ease="ease_out_back")
+
+        while True:
+            yield frame()
+```
+
+Curvas integradas (`EASING_FUNCTIONS`): `"linear"`, `"ease_in_quad"`, `"ease_out_quad"`, `"ease_in_out_quad"`, `"ease_in_cubic"`, `"ease_out_cubic"`, `"ease_out_back"` y `"ease_out_bounce"`.
+
+---
+
+## 3. Iluminación 2D (`Light2D` + `normal_map`) y Sombras 3D
+
+### Mapa de luz 2D en `RenderTexture2D`
+
+El módulo `divyr.lighting2d` compone una luz ambiental y focos radiales de color en GPU (`lightmap_2d.fs`) con coste prácticamente nulo a 60 FPS:
+
+```python title="Iluminación 2D dinámica siguiendo al jugador"
+from divyr import Process, add_light_2d, clear_lights_2d, frame, set_ambient_2d
+
+class AntorchaHeroe(Process):
+    def main(self):
+        clear_lights_2d()
+        set_ambient_2d((28, 32, 54))  # Noche azulada
+        luz = add_light_2d(self.x, self.y, radius=120.0, color=(255, 190, 105), intensity=1.15, name="linterna")
+
+        while True:
+            if luz is not None:
+                luz.x = self.x
+                luz.y = self.y
+            yield frame()
+```
+
+Además, puedes declarar un campo opcional `"normal_map": "hero_n.png"` en cada entrada de `atlas.json` dentro de tu `.dfpg` (`SpriteEntry.normal_map`).
+
+### Sombras direccionales en `Light3D`
+
+Para proyectar sombras en escenas 2.5D y 3D, activa `cast_shadows=True` en tu luz direccional principal:
+
+```python
+from divyr import Light3D, add_light
+
+add_light(
+    Light3D(
+        kind="directional",
+        direction=(-0.35, -1.0, -0.4),
+        color=(255, 246, 224),
+        intensity=1.0,
+        cast_shadows=True,
+        shadow_bias=0.005,
+    )
+)
+```
+
+---
+
+## 4. Físicas de cuerpos rígidos opcionales (`pymunk` 2D y `rapier3d` 3D)
+
+Para plataformas arcade y *shmups*, las colisiones integradas (`collision()`, `Tilemap`, `CollisionSystem3D`, `raycast()`) ofrecen control milimétrico sin inercia inesperada. Cuando necesites cajas apilables, rebotes realistas o simulación rígida, activa el extra opcional **`divyr[physics]`**:
+
+```toml title="divyr.toml — Declarar dependencias de física en tu proyecto"
+[project]
+name = "mi_juego_fisico"
+divyr_version = ">=0.6.0"
+# Para 2D usa pymunk; para 3D añade rapier3d y numpy
+dependencies = ["pymunk>=6.9.0", "rapier3d>=0.30.0", "numpy>=1.26.0"]
+```
+
+<Tabs>
+  <TabItem label="Físicas 2D (pymunk)">
+
+```python
+from divyr import Process, frame, key_pressed, set_physics_gravity_2d
+
+set_physics_gravity_2d(0.0, 680.0)
+
+
+class Caja2D(Process):
+    def main(self):
+        self.graph = "caja"
+        self.x, self.y = 160.0, 40.0
+        # Se sincroniza automáticamente con self.x, self.y y self.angle, y se libera al morir
+        self.enable_physics(
+            body_type="dynamic",
+            shape="box",
+            mass=1.5,
+            friction=0.6,
+            elasticity=0.25,
+            size=(16.0, 16.0),
+        )
+        while True:
+            if key_pressed("space"):
+                self.apply_impulse(0.0, -260.0)
+            yield frame()
+```
+
+  </TabItem>
+  <TabItem label="Físicas 3D (rapier3d)">
+
+```python
+from divyr import Process3D, create_sphere_model, frame, key_pressed, set_physics_gravity_3d
+
+set_physics_gravity_3d(0.0, -9.81, 0.0)
+
+
+class Esfera3D(Process3D):
+    def __init__(self) -> None:
+        super().__init__(
+            x=0.0,
+            y=5.0,
+            z=0.0,
+            model=create_sphere_model(radius=0.5),
+        )
+
+    def main(self):
+        self.enable_physics_3d(
+            body_type="dynamic",
+            shape="sphere",
+            mass=2.0,
+            friction=0.6,
+            restitution=0.35,
+            radius=0.5,
+        )
+        while True:
+            if key_pressed("space"):
+                self.apply_impulse_3d(0.0, 6.0, 0.0)
+            yield frame()
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="tip" title="Métricas de física y exportación automática">
+  El tiempo real de simulación aparece en `get_telemetry()` como `physics_ms` y el conteo de cuerpos activos se muestra en la pestaña **`3D Scene`** de Divyr Studio (`physics_2d_bodies`, `physics_3d_bodies`). Al exportar con PyInstaller o Nuitka, el Export Wizard detecta `pymunk`/`rapier3d` en `dependencies` y empaqueta automáticamente sus binarios nativos (incluyendo `numpy` para `rapier3d`).
+</Aside>
+
+---
+
+## 5. Escenas declarativas `*.scene.json` y `Scene3DEditor`
+
+En Divyr v0.6.0 puedes componer escenas 2.5D y 3D visualmente desde el **Compositor de Escenas 3D (`Scene3DEditor`)** de **Divyr Studio** (con viewport OpenGL `egui_glow`, vista lateral 2.5D y pestaña JSON) y cargarlas con **`load_scene_3d()`**:
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-scene-3d-editor.png"
+    alt="Scene3DEditor de Divyr Studio v0.6.0 editando level1.scene.json con viewport OpenGL 3.3 y bloqueo 2.5D Ortho"
+  />
+  <figcaption>
+    <code>Scene3DEditor</code> sobre <code>examples/platformer_25d_demo/scenes/level1.scene.json</code> con viewport <code>GL 3.3</code>, luces, marcadores y propiedades sincronizadas con <code>load_scene_3d()</code>.
+  </figcaption>
+</figure>
+
+```python title="Cargar una escena *.scene.json creada en Scene3DEditor"
+from divyr import load_scene_3d
+
+scene = load_scene_3d(
+    "scenes/level1.scene.json",
+    registry={
+        "LevelGeometry": lambda ent: LevelGeometry(),
+        "Hero25D": lambda ent: Hero25D.from_entity(ent),
+        "Coin25D": lambda ent: Coin25D.from_entity(ent),
+    },
+    apply_to_runtime=True,  # Configura cámara, skybox, niebla, post_effects, luces y colisionadores
+)
+```
+
+Consulta los ejemplos completos en `examples/platformer_25d_demo/scenes/level1.scene.json` y `examples/dungeon_3d_demo/scenes/dungeon.scene.json`, y el esquema completo en [**API 3D, Escenas `.scene.json` e IPC v1.3**](/referencia/api-3d-e-ipc/).

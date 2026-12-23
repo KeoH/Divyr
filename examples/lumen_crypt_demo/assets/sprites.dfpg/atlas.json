@@ -1,0 +1,222 @@
+{
+  "version": "1.0",
+  "name": "lumen_crypt_sprites",
+  "graphs": [
+    {
+      "id": 1,
+      "alias": "floor_stone",
+      "image": "floor_stone.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 8
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "alias": "floor_moss",
+      "image": "floor_moss.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 8
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "alias": "wall_brick",
+      "image": "wall_brick.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 8
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "alias": "wall_pillar",
+      "image": "wall_pillar.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 8
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "alias": "hero_1",
+      "image": "hero_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 8
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "alias": "hero_2",
+      "image": "hero_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 8
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "alias": "brazier_off",
+      "image": "brazier_off.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 8
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "alias": "brazier_on_1",
+      "image": "brazier_on_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 8
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "alias": "brazier_on_2",
+      "image": "brazier_on_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 8
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "alias": "crystal_cyan",
+      "image": "crystal_cyan.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 6,
+          "y": 6
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "alias": "crystal_emerald",
+      "image": "crystal_emerald.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 6,
+          "y": 6
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "alias": "crystal_gold",
+      "image": "crystal_gold.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 6,
+          "y": 6
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "alias": "wisp_1",
+      "image": "wisp_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 7,
+          "y": 7
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "alias": "wisp_2",
+      "image": "wisp_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 7,
+          "y": 7
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "alias": "bolt_1",
+      "image": "bolt_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 5,
+          "y": 5
+        }
+      ]
+    },
+    {
+      "id": 51,
+      "alias": "bolt_2",
+      "image": "bolt_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 5,
+          "y": 5
+        }
+      ]
+    },
+    {
+      "id": 60,
+      "alias": "portal_1",
+      "image": "portal_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 10,
+          "y": 10
+        }
+      ]
+    },
+    {
+      "id": 61,
+      "alias": "portal_2",
+      "image": "portal_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 10,
+          "y": 10
+        }
+      ]
+    }
+  ]
+}

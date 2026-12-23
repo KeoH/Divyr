@@ -1,0 +1,10 @@
+[project]
+name = "styx_arena_demo"
+version = "0.1.0"
+divyr_version = ">=0.10.0"
+resolution = [640, 360]
+fps = 60
+entry_point = "main.py"
+window_title = "Styx Arena — Divyr Supergiant-Style Isometric Roguelite"
+scale = 2
+mode = "2d"

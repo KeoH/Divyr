@@ -1,0 +1,21 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "include-v-in-tag": true,
+  "include-component-in-tag": false,
+  "bump-minor-pre-major": true,
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "package-name": "divyr-studio",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        { "type": "toml", "path": "ide/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "ide/Cargo.lock", "jsonpath": "$.package[?(@.name=='divyr-studio')].version" },
+        { "type": "toml", "path": "engine/pyproject.toml", "jsonpath": "$.project.version" },
+        { "type": "toml", "path": "engine/uv.lock", "jsonpath": "$.package[?(@.name=='divyr')].version" },
+        "engine/divyr/runtime.py",
+        "engine/divyr/ipc.py"
+      ]
+    }
+  }
+}

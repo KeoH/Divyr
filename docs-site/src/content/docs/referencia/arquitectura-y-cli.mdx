@@ -1,0 +1,239 @@
+---
+title: Procesos, Señales, Z-Order y CLI
+description: Referencia técnica de la arquitectura del motor divyr v0.6.0 — backends Raylib y Headless, corrutinas Process, VFX y físicas opcionales, convención z-order 2D vs 3D, señales jerárquicas, entrada, AlphaMask, rutas congeladas y CLI.
+---
+
+import { Aside, Tabs, TabItem, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr v0.6.0" variant="tip" /> <Badge text="Raylib + Headless" variant="note" />
+
+Esta referencia cubre los contratos internos y la arquitectura fundamental del motor **`divyr` v0.6.0** (`engine/divyr/`). Todos los ejemplos y firmas están sincronizados con `docs/SPEC.md`, `docs/API_REFERENCE.md` y `protocol/schema.json` (v1.3). Para la referencia detallada de 3D (`Process3D`, `Camera3D`, `*.scene.json`, VFX, físicas e IPC v1.3), consulta [API 3D, Escenas `.scene.json` e IPC v1.3](/referencia/api-3d-e-ipc/).
+
+---
+
+## 1. Arquitectura de Backends (`RaylibBackend` y `HeadlessBackend`)
+
+El núcleo del motor (`Process`, `Process3D`, `Scheduler`, `Fpg`, `CollisionSystem`, `CollisionSystem3D`, `PostProcessStack`, `Lighting2D`, `PhysicsWorld2D`/`3D`, `UIManager`, `DebugIpcServer`) es completamente independiente de la librería gráfica y delega el renderizado, la ventana, el audio y la entrada en una interfaz de backend (`engine/divyr/backends/base.py`):
+
+- **`RaylibBackend` (`raylib` / `pyray`)**: backend unificado acelerado por GPU (OpenGL) para juegos **2D, 2.5D y 3D**.
+  - En 2D dibuja sprites, iluminación `Lighting2D` (`lightmap_2d.fs`) y capas de scroll directamente en GPU (`draw_texture_pro`) sobre una `RenderTexture2D` a resolución lógica, pasando opcionalmente por la cadena ping-pong de `PostProcessStack` (`bloom`, `crt`, `vignette`, `chromatic_aberration`, `cel_shading`, `dof`).
+  - En 2.5D y 3D ejecuta un pipeline multipaso en el mismo contexto OpenGL: **Escena 3D** (modelos `.glb`/`.obj`, luces con sombras direccionales, niebla, skybox) → **Sprites 2.5D con *alpha-cutout* y *blob shadows*** → **Partículas y Post-Procesado** → **Capa 2D / UI lógica** → **UI nativa de ventana (`"window"`)**.
+- **`HeadlessBackend` (100 % CPU / Pillow)**: backend determinista sin ventana, sin OpenGL y sin dependencias de servidor gráfico (X11/Wayland). Se activa automáticamente con `--headless` (o `--backend headless`) para ejecutar `pytest`, simulaciones rápidas y *smoke tests* en CI/CD sin variables de entorno especiales.
+- **Primitivas portables**: `divyr.Surface` (respaldada por Pillow RGBA), `divyr.Rect`, `divyr.AlphaMask` y `divyr.SoundHandle` funcionan de manera idéntica en ambos backends.
+
+---
+
+## 2. Corrutinas `Process` y `yield frame()`
+
+En Divyr no existe un bucle `update()` global monolítico. Cada entidad del juego hereda de `divyr.Process` (2D) o `divyr.Process3D` (2.5D/3D) y define su comportamiento en `main(self)` como un **generador de Python** que cede el control al planificador (*Scheduler*) en cada fotograma lógico mediante `yield frame()`.
+
+### Atributos de instancia de `Process` (2D)
+
+| Atributo | Tipo | Defecto | Significado |
+| :--- | :--- | :---: | :--- |
+| `id` | `int` | auto | Identificador entero único del proceso asignado por el planificador. |
+| `x`, `y` | `float` | `0.0` | Coordenadas en píxeles (pantalla, o espacio de mundo si `scroll_id` está asignado). |
+| `z` | `int` | `0` | Profundidad de dibujado 2D (ver convención DIV abajo). En `Process3D`, `z` es coordenada `float` de mundo. |
+| `graph` | `int \| str \| None` | `None` | ID entero (`>= 1`) o alias del sprite en `fpg`. `0` o `None` = invisible. |
+| `fpg` | `Fpg \| int \| None` | `None` | Librería FPG a usar (`None` usa el primer FPG cargado por defecto). |
+| `size` | `float` | `100.0` | Escala porcentual (`100.0` = 1:1, `50.0` = mitad, `200.0` = doble). |
+| `angle` | `float` | `0.0` | Rotación en grados (sentido antihorario en pantalla). |
+| `alpha` | `int` | `255` | Opacidad (`0` transparente .. `255` opaco). |
+| `flags` | `int` | `0` | Máscara de espejado: `FLAG_NONE` (`0`), `FLAG_FLIP_H` (`1`), `FLAG_FLIP_V` (`2`), `FLAG_FLIP_HV` (`3`). |
+| `priority` | `int` | `0` | Orden de ejecución lógico dentro del fotograma (mayor `priority` se ejecuta antes). |
+| `region` | `int` | `0` | ID de región de recorte (*clipping*) definida con `define_region()`. `0` = lienzo completo. |
+| `scroll_id` | `int \| None` | `None` | ID de un plano de `Scroll` activo; si es `None`, usa coordenadas de pantalla. |
+| `state` | `ProcessState` | `ALIVE` | Estado vital actual: `ALIVE`, `SLEEPING`, `FROZEN` o `DEAD`. |
+
+### Control de ritmo con `frame(percentage)`
+
+`yield frame(percentage=100.0)` permite modular cuántas veces avanza un proceso respecto al reloj lógico fijo (`fps` en `divyr.toml`):
+
+- `yield frame()` o `yield frame(100)`: **1 ejecución por fotograma** (comportamiento normal).
+- `yield frame(200)`: **salta 1 fotograma** (1 ejecución cada 2 fotogramas; ideal para animaciones o IA de baja frecuencia).
+- `yield frame(50)`: **2 ejecuciones dentro del mismo fotograma** (útil para proyectiles rápidos o sub-pasos físicos).
+- Cuando `main()` finaliza o ejecuta `return`, el proceso transiciona automáticamente a `DEAD` y se ejecuta su hook `on_kill()` si existe.
+
+### Métodos esenciales de `Process`
+
+```python
+class Torreta(Process):
+    def main(self):
+        self.graph = "torreta"
+        while True:
+            # 1. Consultar un punto de control transformado (x, y, angle, size, flags)
+            bx, by = self.get_point(1)
+
+            # 2. Avanzar en la dirección actual de self.angle (o un ángulo explícito)
+            self.advance(1.5)
+
+            # 3. Comprobar colisión pixel-perfect contra una clase, instancia o cualquiera
+            impacto = self.collision(Proyectil)
+            if impacto is not None:
+                self.send_signal(S_KILL)
+
+            yield frame()
+```
+
+---
+
+## 3. Convención de `z`-Order en 2D frente al Eje Z en 3D
+
+Divyr preserva íntegramente la convención clásica de **DIV Games Studio** para procesos 2D, UI y textos, y adopta el sistema estándar de mano derecha en `Process3D`:
+
+<Aside type="caution" title="Convención del eje Z en 2D vs 2.5D / 3D">
+  - **En 2D (`Process`, UI `.dui`, textos `write()`):** **mayor `z`** → se dibuja **más atrás** (fondo); **menor `z`** → se dibuja **más delante** (primer plano / HUD).
+  - **En 2.5D y 3D (`Process3D`):** `x, y, z` son coordenadas **`float` de mundo** en espacio de mano derecha (`+X` derecha, `+Y` arriba, `-Z` delante) resueltas por el **Z-buffer** de OpenGL. Los overlays 2D, textos y documentos `.dui` siguen componiéndose encima respetando su `z`-order clásico.
+</Aside>
+
+### Capas 2D y HUD recomendadas
+
+| Rango `z` (2D) | Uso habitual |
+| :--- | :--- |
+| `z = 100` a `1000` | Fondos, estrellas, planos de scroll y decoración lejana. |
+| `z = 0` | Actores principales 2D (jugador, enemigos, plataformas dinámicas). |
+| `z = -10` a `-100` | Proyectiles, explosiones, partículas y efectos en primer plano. |
+| `z = -500` | Documentos UI declarativos (`.dui`) en espacio `"logical"` por defecto (HUD). |
+| `z = -1000` | Textos dinámicos creados con `divyr.write()`. |
+| `z = -1500` o menor | Diálogos modales y overlays de pausa por encima de HUD y textos. |
+
+---
+
+## 4. Árbol familiar y Señales jerárquicas
+
+Cada vez que un `Process` o `Process3D` instancia otro proceso dentro de `main()`, Divyr mantiene automáticamente los enlaces jerárquicos clásicos:
+
+- `proceso.father`: proceso padre que lo creó (`None` si es raíz).
+- `proceso.son`: último hijo vivo creado por este proceso.
+- `proceso.bigbro` / `proceso.smallbro`: hermanos mayor y menor.
+- `proceso.children`: lista de hijos directos activos.
+
+### `divyr.signal(target, sig) -> int`
+
+Envía una señal a un proceso concreto, a un ID numérico (`int`) o a **todas las instancias vivas de una clase**. Devuelve el número total de procesos afectados.
+
+| Señal | Alcance | Estado resultante | ¿Ejecuta lógica? | ¿Se dibuja? |
+| :--- | :--- | :---: | :---: | :---: |
+| `S_KILL` | Proceso objetivo | `DEAD` | No | No |
+| `S_SLEEP` | Proceso objetivo | `SLEEPING` | No | No |
+| `S_FREEZE` | Proceso objetivo | `FROZEN` | No | **Sí** |
+| `S_WAKEUP` | Proceso objetivo | `ALIVE` | **Sí** | **Sí** |
+| `S_KILL_TREE` | Objetivo + toda su descendencia | `DEAD` | No | No |
+| `S_SLEEP_TREE` | Objetivo + toda su descendencia | `SLEEPING` | No | No |
+| `S_FREEZE_TREE` | Objetivo + toda su descendencia | `FROZEN` | No | **Sí** |
+| `S_WAKEUP_TREE` | Objetivo + toda su descendencia | `ALIVE` | **Sí** | **Sí** |
+
+```python
+from divyr import signal, S_FREEZE, S_WAKEUP, S_KILL_TREE
+
+# Pausar enemigos manteniéndolos visibles en pantalla
+signal(Enemigo, S_FREEZE)
+
+# Reanudarlos
+signal(Enemigo, S_WAKEUP)
+
+# Eliminar un jefe final junto con todas sus torretas y escudos hijos
+signal(jefe, S_KILL_TREE)
+```
+
+<Aside type="note" title="Señales y UIProcess">
+  `UIProcess` respeta automáticamente las señales DIV: `S_SLEEP` oculta el documento `.dui` y desactiva su entrada, `S_FREEZE` lo mantiene visible pero bloquea la interacción, y `S_KILL` (o el fin de `main()`) descarga automáticamente la UI en `on_kill()`.
+</Aside>
+
+---
+
+## 5. Entrada y Colisiones 2D (`AlphaMask`)
+
+### API de Entrada con conciencia de UI y soporte 3D
+
+Todas las funciones de entrada respetan la captura de eventos del **UI Toolkit**: si un widget interactivo consume el ratón o el teclado en el fotograma actual, las consultas del juego devuelven `False` salvo que indiques `ignore_ui=True`.
+
+| Función | Retorno | Descripción |
+| :--- | :--- | :--- |
+| `key(name_or_code, *, ignore_ui=False)` | `bool` | `True` mientras la tecla está mantenida (`"left"`, `"right"`, `"up"`, `"down"`, `"space"`, `"enter"`, `"esc"`, `"a"`..`"z"`, etc.). |
+| `key_pressed(name_or_code, *, ignore_ui=False)` | `bool` | `True` solo en el fotograma en que se pulsa (flanco ascendente). |
+| `key_released(name_or_code, *, ignore_ui=False)` | `bool` | `True` solo en el fotograma en que se suelta. |
+| `mouse_pos()` | `(float, float)` | Posición `(x, y)` del cursor en el espacio lógico del lienzo. |
+| `mouse_delta()` | `(float, float)` | Desplazamiento relativo `(dx, dy)` del ratón en el fotograma actual (ideal para cámaras FPS/orbitales 3D). |
+| `lock_cursor(locked=True)` | `None` | Captura/oculta o libera el cursor del sistema para control de cámara 3D. |
+| `mouse_buttons(*, ignore_ui=False)` | `(bool, bool, bool)` | Estado mantenido `(izquierdo, central, derecho)`. |
+| `mouse_pressed(*, ignore_ui=False)` | `(bool, bool, bool)` | Clic recién pulsado `(izquierdo, central, derecho)`. |
+| `ui_wants_mouse()` / `ui_wants_keyboard()` | `bool` | Consultan si algún widget de UI capturó el puntero o el foco de teclado. |
+| `gamepad_axis(axis, joy_index=0)` | `float` | Valor normalizado del eje (`-1.0` a `1.0`). |
+| `gamepad_button(button, joy_index=0)` | `bool` | Estado actual del botón del mando. |
+
+### Colisiones 2D en dos fases (`Spatial Hash` + `AlphaMask`)
+
+`self.collision(target=None)` (o `divyr.collision(source, target=None)`) ejecuta:
+1. ***Broad-phase***: rejilla espacial (*spatial hash grid*) para descartar candidatos lejanos en tiempo casi constante.
+2. ***Narrow-phase***: intersección *pixel-perfect* en CPU mediante **`divyr.AlphaMask`** (máscara de bits empaquetada por filas precalculada desde Pillow al cargar el `.dfpg`, con soporte de rotación, escala y espejado `flags`), funcionando de forma idéntica tanto en Raylib como en `HeadlessBackend`.
+
+Para colisiones 3D (`BoxCollider`, `SphereCollider`, `CapsuleCollider`, `raycast`, `ground_height_below`) y físicas rígidas `pymunk`/`rapier3d`, consulta [API 3D, Escenas `.scene.json` e IPC v1.3](/referencia/api-3d-e-ipc/).
+
+---
+
+## 6. Resolución de recursos y builds congelados (`resolve_resource_path`)
+
+Todos los cargadores del motor (`load_project_config`, `load_fpg`, `Tilemap.load`, `load_model`, `parse_glb_markers`, `load_shader`, `load_sound`, `play_music`, `load_ui` y fuentes de `write`) pasan sus rutas por **`divyr.paths.resolve_resource_path()`**. Esto asegura que tu juego funcione igual desde el IDE, desde cualquier directorio de trabajo o empaquetado con **PyInstaller** o **Nuitka**.
+
+El orden de búsqueda determinista es:
+1. Ruta directa tal como se pasó (si ya existe).
+2. Directorio de trabajo actual (`Path.cwd()`).
+3. Directorios base explícitos (`extra_bases`, por ejemplo la carpeta del `.dui` o `.tilemap.json` que referencia un recurso).
+4. `sys._MEIPASS` (directorio temporal descomprimido por PyInstaller `--onefile`).
+5. Directorio del ejecutable congelado (`Path(sys.executable).parent`) cuando `sys.frozen` es `True`.
+6. Directorio del script invocado (`sys.argv[0]`).
+
+Cuando se ejecuta dentro de un binario congelado y recibe una ruta absoluta heredada, `resolve_resource_path()` reancla automáticamente subrutas relativas bajo cualquiera de las carpetas estándar: **`assets`**, **`maps`**, **`audio`**, **`fonts`**, **`models`**, **`textures`**, **`shaders`**, **`scenes`** y **`materials`**.
+
+---
+
+## 7. Protocolo IPC de Depuración (JSON-RPC 2.0 v1.3)
+
+El servidor de depuración (`engine/divyr/ipc.py`) escucha en **`127.0.0.1:19890`** (configurable con `--debug-port` o `DIVYR_DEBUG_PORT`) usando **JSON-RPC 2.0 v1.3** delimitado por saltos de línea (`\n`) sobre TCP, totalmente no bloqueante y retrocompatible con `1.0`, `1.1` y `1.2`.
+
+Consulta el catálogo completo de los 18 métodos (incluyendo `set_process_transform`, `set_post_effects`, `get_scene_3d`, `set_debug_draw_3d`, `reload_shader` y los campos 3D de `ProcessSummary` y `get_telemetry`) en [API 3D, Escenas `.scene.json` e IPC v1.3](/referencia/api-3d-e-ipc/#8-protocolo-ipc-de-depuración-json-rpc-20-v13).
+
+---
+
+## 8. Opciones de la CLI (`divyr`) y `divyr.run()`
+
+<Tabs>
+  <TabItem label="CLI: divyr run">
+    ```bash
+    divyr [--version] run <project_dir_or_script> \
+      [--debug-port [PORT]] \
+      [--headless] \
+      [--backend {auto,raylib,headless}] \
+      [--max-frames N] \
+      [--scale N] \
+      [--fps N]
+    ```
+
+    - Si `<project_dir_or_script>` es una carpeta con `divyr.toml`, la CLI carga automáticamente `resolution`, `fps`, `scale`, `window_title`, `mode`, `backend`, `[render3d]` (`msaa`, `vsync`) y `entry_point`, cambia el directorio de trabajo a la raíz del proyecto e inserta dicha carpeta en `sys.path`.
+    - Las opciones pasadas por CLI (`--backend`, `--headless`, `--scale`, `--fps`, `--debug-port`, `--max-frames`) tienen prioridad sobre el manifiesto y `divyr.run()`.
+  </TabItem>
+
+  <TabItem label="Python: divyr.run()">
+    ```python
+    divyr.run(
+        setup=None,              # Clase Process/Process3D inicial o función de arranque
+        *,
+        width=None,              # Ancho lógico en píxeles (defecto 320 o divyr.toml)
+        height=None,             # Alto lógico en píxeles (defecto 240 o divyr.toml)
+        fps=None,                # Reloj lógico fijo (defecto 60)
+        scale=None,              # Escalado entero de ventana (defecto 2)
+        title=None,              # Título de la ventana
+        smooth_scale=False,      # True para filtrado suave; False mantiene pixel-art nítido
+        headless=None,           # True ejecuta sin ventana usando HeadlessBackend
+        debug_port=None,         # Puerto TCP para DebugIpcServer (p. ej. 19890)
+        max_frames=None,         # Límite opcional de fotogramas lógicos
+        clear_color=(15, 17, 26),# Color RGB de limpieza de fondo
+        mode=None,               # "2d" | "2.5d" | "3d"
+        backend=None,            # "auto" | "raylib" | "headless"
+    )
+    ```
+
+    Para detener el bucle principal limpiamente desde cualquier proceso, invoca `divyr.exit_game()`. Para acceder a la instancia activa del motor, utiliza `divyr.get_runtime()`.
+  </TabItem>
+</Tabs>

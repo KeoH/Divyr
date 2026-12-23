@@ -1,0 +1,35 @@
+[package]
+name = "divyr-studio"
+version = "0.12.0"
+edition = "2021"
+description = "Modern integrated 2D/2.5D/3D game development IDE for Divyr"
+
+[dependencies]
+eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+egui = "0.29"
+egui_dock = "0.14"
+glam = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tga"] }
+gltf = { version = "1", default-features = false, features = ["names", "extras", "utils"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+taffy = { version = "0.7", default-features = false, features = ["std", "taffy_tree", "flexbox", "block_layout"] }
+roxmltree = "0.21"
+
+[package.metadata.deb]
+maintainer = "Divyr Contributors <dev@divyr.dev>"
+section = "devel"
+priority = "optional"
+depends = "$auto, python3 (>= 3.12)"
+recommends = "uv"
+extended-description = """
+Divyr Studio is a modern, native 2D/2.5D/3D game development IDE inspired by DIV Games Studio,
+combining a Python/Raylib coroutine runtime with integrated code, GLSL shader, 3D model/marker
+preview, FPG sprite, pixel art, tilemap, visual UI, audio, and live IPC debugging tools."""
+assets = [
+    ["target/release/divyr-studio", "usr/bin/divyr-studio", "755"],
+    ["assets/icon-256.png", "usr/share/icons/hicolor/256x256/apps/divyr-studio.png", "644"],
+    ["assets/icon.svg", "usr/share/icons/hicolor/scalable/apps/divyr-studio.svg", "644"],
+]
