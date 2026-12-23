@@ -32,7 +32,7 @@ from .text import TextManager
 from .ui import UIDocument, UIManager
 from .vfx import VFXManager
 
-ENGINE_VERSION = "0.12.0"  # x-release-please-version
+ENGINE_VERSION = "0.13.0"  # x-release-please-version
 
 
 @dataclass
