@@ -1,0 +1,312 @@
+:root {
+  --bg-base: #0d1017;
+  --bg-panel: #131722eb;
+  --bg-surface: #1c2233;
+  --border-subtle: #334155;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-active: #4f46e5;
+  --success: #22c55e;
+  --danger: #ef4444;
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+}
+
+ui {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.space-between {
+  justify-content: space-between;
+}
+
+.gap-sm {
+  gap: 7px;
+}
+
+.gap-md {
+  gap: 12px;
+}
+
+.full-width {
+  width: 100%;
+  align-items: stretch;
+}
+
+#hud-bar {
+  position: absolute;
+  top: 10px;
+  left: 2vw;
+  right: 2vw;
+  padding: 6px 12px;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.hud-group {
+  pointer-events: none;
+}
+
+.hud-center {
+  pointer-events: none;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+}
+
+.stat {
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.muted {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.tag {
+  padding: 2px 8px;
+  background-color: #312e81;
+  border: 1px solid var(--accent-hover);
+  border-radius: 10px;
+  font-size: 11px;
+  color: #e0e7ff;
+}
+
+.badge {
+  padding: 3px 10px;
+  background-color: #1e293b;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  font-size: 11px;
+  color: var(--accent-hover);
+}
+
+#hp-bar {
+  width: 104px;
+  height: 10px;
+  background-color: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+#hp-bar::fill {
+  background-color: var(--success);
+}
+
+#hp-bar.low::fill {
+  background-color: var(--danger);
+}
+
+#log-card {
+  position: absolute;
+  left: 12px;
+  bottom: 60px;
+  width: 196px;
+  padding: 6px 8px;
+  align-items: stretch;
+  gap: 4px;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  pointer-events: auto;
+}
+
+.log-title {
+  font-size: 10px;
+  color: var(--accent-hover);
+}
+
+.event-log {
+  width: 100%;
+  height: 68px;
+  padding: 3px 4px;
+  gap: 4px;
+  align-items: stretch;
+  background-color: #0d1017aa;
+  border: 1px solid #1e293b;
+  border-radius: 4px;
+  overflow: scroll;
+  pointer-events: auto;
+}
+
+.log-entry {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+#action-dock {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  width: 470px;
+  margin-left: -235px;
+  padding: 7px 10px;
+  justify-content: center;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  pointer-events: auto;
+}
+
+.btn {
+  padding: 5px 10px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  color: var(--text-main);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: auto;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, opacity 150ms ease;
+}
+
+.btn:hover {
+  background-color: #283148;
+  border-color: var(--accent-hover);
+}
+
+.btn:focus {
+  border-color: var(--accent-hover);
+  background-color: #2b3550;
+}
+
+.btn:active {
+  background-color: var(--accent-active);
+}
+
+.btn.accent {
+  background-color: var(--accent);
+  border-color: var(--accent-hover);
+}
+
+.btn.accent:hover,
+.btn.accent:focus {
+  background-color: var(--accent-hover);
+}
+
+.btn.primary {
+  border-color: var(--success);
+}
+
+.btn.danger {
+  border-color: var(--danger);
+}
+
+.btn.danger:hover {
+  background-color: #7f1d1d;
+}
+
+.overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: #0d1017b8;
+  pointer-events: auto;
+  transition: opacity 180ms ease-out;
+}
+
+.panel {
+  width: 48vw;
+  min-width: 268px;
+  max-width: 340px;
+  padding: 14px 18px;
+  background-image: fpg("ui_sprites", "panel_9slice");
+  background-slice: 8 8 8 8;
+  background-color: var(--bg-panel);
+  border-radius: 8px;
+  pointer-events: auto;
+  transition: opacity 180ms ease-out, border-color 180ms ease-out;
+}
+
+.title {
+  font-size: 16px;
+  color: var(--text-main);
+  text-align: center;
+}
+
+.subtitle {
+  font-size: 10px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.field {
+  gap: 3px;
+}
+
+.field-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+input {
+  width: 100%;
+  height: 24px;
+  padding: 3px 8px;
+  background-color: #0d1017;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-main);
+  font-size: 12px;
+  pointer-events: auto;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+}
+
+input:focus {
+  border-color: var(--accent-hover);
+  background-color: #161c2d;
+}
+
+slider {
+  width: 100%;
+  height: 16px;
+  background-color: #1e293b;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  pointer-events: auto;
+}
+
+slider::fill {
+  background-color: var(--accent);
+}
+
+slider::thumb {
+  width: 12px;
+  height: 16px;
+  background-color: #e0e7ff;
+  border: 1px solid var(--accent-hover);
+  border-radius: 4px;
+}
+
+/* Utility class kept last so it wins cascade over .overlay/.row/.col */
+.hidden,
+.overlay.hidden {
+  display: none;
+}

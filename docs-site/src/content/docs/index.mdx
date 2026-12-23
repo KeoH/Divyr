@@ -1,0 +1,119 @@
+---
+title: Divyr — Estudio de Videojuegos 2D, 2.5D y 3D
+description: Crea juegos 2D, 2.5D y 3D al estilo DIV Games Studio, con motor Python unificado sobre Raylib, VFX, físicas opcionales y estudio nativo Divyr Studio en Rust.
+template: splash
+hero:
+  title: Divyr v0.6.0
+  tagline: Crea juegos 2D, 2.5D y 3D al estilo DIV Games Studio, con Raylib, VFX/shaders, físicas pymunk/rapier3d y compositor 3D nativo en Rust.
+  actions:
+    - text: Empezar Ahora
+      link: /guia/primeros-pasos/
+      icon: right-arrow
+      variant: primary
+    - text: VFX, Shaders y Físicas
+      link: /tutoriales/vfx-shaders-y-fisicas/
+      icon: star
+      variant: secondary
+    - text: Referencia 3D e IPC v1.3
+      link: /referencia/api-3d-e-ipc/
+      icon: open-book
+      variant: minimal
+---
+
+import { Card, CardGrid, Badge, Aside } from '@astrojs/starlight/components';
+
+<figure class="divyr-shot divyr-hero-shot">
+  <img
+    src="/screenshots/ide-workspace-overview.png"
+    alt="Vista general de Divyr Studio mostrando el explorador de proyecto, editor de código Python, consola integrada y depurador IPC en vivo"
+  />
+  <figcaption>
+    <strong>Divyr Studio v0.6.0</strong> — Entorno nativo en Rust con paneles acoplables, editores integrados de código Python/GLSL, FPG, pixel art, tilemaps, compositor visual de escenas 3D/2.5D con viewport OpenGL <code>egui_glow</code>, sintetizador SFX, UI Builder visual y depuración IPC v1.3 en tiempo real.
+  </figcaption>
+</figure>
+
+## Todo lo que necesitas para diseñar, programar y exportar juegos 2D, 2.5D y 3D
+
+Divyr recupera la claridad expresiva del clásico **DIV Games Studio** —procesos independientes con `yield frame()`, señales jerárquicas, librerías gráficas `.dfpg` con puntos de control y profundidad `z`— sobre una arquitectura moderna desacoplada: el motor **`divyr`** en **Python 3.12+ / Raylib (`pyray`)** (con VFX/shaders integrados, iluminación 2D/3D, físicas opcionales `pymunk`/`rapier3d` y backend CPU *headless* para tests) y el IDE nativo **`divyr-studio`** en **Rust (`egui` + `egui_glow` + `egui_dock`)**.
+
+<CardGrid>
+  <Card title="Instalación y Primer Proyecto" icon="rocket">
+    Instala Divyr desde el paquete `.deb` de Ubuntu o desde código fuente con `uv` y `cargo`, configura `divyr.toml` (`mode` 2D/2.5D/3D y `[render3d]`) y lanza tu primer proyecto.
+
+    <a class="divyr-card-link" href="/guia/primeros-pasos/">Ir a Primeros Pasos →</a>
+  </Card>
+
+  <Card title="Recorrido por Divyr Studio (IDE)" icon="laptop">
+    Descubre el compositor visual `Scene3DEditor` con viewport hardware `egui_glow`, visor `.glb`/`.obj`, editor GLSL con hot-reload, sintetizador SFX y depurador IPC v1.3 con edición en vivo.
+
+    <a class="divyr-card-link" href="/guia/ide-divyr-studio/">Explorar el IDE →</a>
+  </Card>
+
+  <Card title="FPGs, Sprites y Puntos de Control" icon="puzzle">
+    Domina el formato moderno `.dfpg` (`atlas.json` + PNGs + `normal_map`), renderizado GPU en Raylib (`draw_texture_pro`), sprites 2.5D en mundo 3D y `get_point(n)` para anclajes exactos.
+
+    <a class="divyr-card-link" href="/tutoriales/fpg-y-sprites/">Ver tutorial de FPGs →</a>
+  </Card>
+
+  <Card title="Personajes, Animaciones y Estados" icon="star">
+    Construye actores robustos con corrutinas `Process`, máquinas de estados limpias, `yield frame(porcentaje)`, colisiones pixel-perfect con `AlphaMask` y jerarquías padre-hijo.
+
+    <a class="divyr-card-link" href="/tutoriales/personajes-y-maquina-de-estados/">Ver tutorial de personajes →</a>
+  </Card>
+
+  <Card title="Crear UIs con .dui y .dcss" icon="document">
+    Diseña HUDs, menús, sliders, campos `<input>`, contenedores `<scroll>` y transiciones CSS con el **Visual UI Builder** de 3 paneles, compatible con escenas 2D, 2.5D y 3D.
+
+    <a class="divyr-card-link" href="/tutoriales/crear-uis-dui-dcss/">Ver tutorial de UI Toolkit →</a>
+  </Card>
+
+  <Card title="Tilemaps, Audio SFX y Exportación" icon="setting">
+    Construye niveles con capas de paralaje y colisiones sólidas, sintetiza efectos retro `.wav` con SFX Synth y empaqueta tu juego Raylib como binario independiente o `.deb`.
+
+    <a class="divyr-card-link" href="/tutoriales/juego-completo-y-exportacion/">Ver tutorial completo →</a>
+  </Card>
+
+  <Card title="Plataformas 2.5D (Escenario 3D + Sprites 2D)" icon="rocket">
+    Combina niveles 3D `.glb` con `spawn_from_glb()`, escenas `*.scene.json`, sprites pixel-art `.dfpg` en modo `quad_upright`, *blob shadows*, VFX y HUD `.dui`.
+
+    <a class="divyr-card-link" href="/tutoriales/plataformas-25d/">Ver tutorial 2.5D →</a>
+  </Card>
+
+  <Card title="Juegos 3D con Process3D, Luces y .glb" icon="star">
+    Crea arenas y mazmorras 3D con `Process3D`, cámara orbital/FPS `Camera3D`, iluminación `Light3D`, `FogConfig`, `CollisionSystem3D` (`raycast`), partículas y audio 3D.
+
+    <a class="divyr-card-link" href="/tutoriales/juegos-3d-raylib/">Ver tutorial 3D →</a>
+  </Card>
+
+  <Card title="VFX, Shaders, Iluminación y Físicas" icon="sun">
+    Añade post-procesado en 1 línea (`bloom`, `crt`, `vignette`, `cel_shading`, `dof`), `ParticleEmitter`, `tween`, `hit_stop`, `Light2D`, físicas `pymunk`/`rapier3d` y `load_scene_3d()`.
+
+    <a class="divyr-card-link" href="/tutoriales/vfx-shaders-y-fisicas/">Ver tutorial de VFX y Físicas →</a>
+  </Card>
+</CardGrid>
+
+## Arquitectura pensada para iterar rápido
+
+<CardGrid stagger>
+  <Card title="Procesos autónomos 2D y 3D con yield frame()" icon="random">
+    Cada entidad vive en su propia subclase de `Process` (2D) o `Process3D` (2.5D/3D) con `self.flash()`, `yield from self.tween()`, físicas opcionales y señales `S_KILL` / `S_FREEZE` / `S_SLEEP`.
+  </Card>
+
+  <Card title="Depuración y edición IPC v1.3 en vivo" icon="magnifier">
+    Inspecciona **Processes**, **UI Tree** y **Scene 3D**, ajusta transformaciones en tiempo real (`set_process_transform`), alterna post-procesado (`set_post_effects`), activa *wireframe*/*colliders* y recarga `.dui`/GLSL sobre TCP `127.0.0.1:19890`.
+  </Card>
+
+  <Card title="Backend GPU Raylib + Headless CPU" icon="approve-check">
+    Renderizado 2D/3D acelerado por GPU con cadena ping-pong de post-procesado, colisiones *spatial hash* + `AlphaMask` (2D) / `CollisionSystem3D` (3D), físicas `pymunk`/`rapier3d` y `HeadlessBackend` 100 % CPU sin ventana para CI.
+  </Card>
+
+  <Card title="Referencia Completa del Motor, API 3D y CLI" icon="open-book">
+    Consulta la convención `z`-order clásica vs 3D, el esquema `*.scene.json`, toda la API 3D/VFX/Físicas, los 18 métodos IPC v1.3 y `divyr run`.
+
+    <a class="divyr-card-link" href="/referencia/arquitectura-y-cli/">Arquitectura y CLI →</a> · <a class="divyr-card-link" href="/referencia/api-3d-e-ipc/">API 3D e IPC v1.3 →</a>
+  </Card>
+</CardGrid>
+
+<Aside type="tip" title="Cinco demos jugables incluidas en el repositorio">
+  Explora código real y ejecuta en ventana Raylib o en modo `--headless` los 5 proyectos incluidos en `examples/`: **`shmup_demo`** (matamarcianos vertical 2D), **`platformer_demo`** (plataformas 2D con tilemap y cámara suave), **`ui_demo`** (HUD y overlay HD interactivo con `.dui` + `.dcss`), **`platformer_25d_demo`** (plataformas 2.5D con `.glb`, `scenes/level1.scene.json`, sprites `.dfpg` con *blob shadows* y VFX) y **`dungeon_3d_demo`** (arena 3D completa con `.glb`, `scenes/dungeon.scene.json`, cámara orbital, luces `Light3D`, niebla y VFX).
+</Aside>

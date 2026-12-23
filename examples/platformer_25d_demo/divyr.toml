@@ -1,0 +1,19 @@
+[project]
+name = "platformer_25d_demo"
+version = "0.1.0"
+divyr_version = ">=0.6.0"
+resolution = [640, 360]
+fps = 60
+entry_point = "main.py"
+window_title = "Skybridge 2.5D — Divyr 2.5D Platformer Demo"
+scale = 2
+mode = "2.5d"
+backend = "auto"
+
+[render3d]
+fov = 52.0
+near = 0.1
+far = 150.0
+ambient_color = [78, 92, 128]
+msaa = true
+vsync = true

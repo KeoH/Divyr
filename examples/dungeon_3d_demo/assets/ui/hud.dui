@@ -1,0 +1,23 @@
+<ui>
+  <link rel="stylesheet" href="hud.dcss" />
+
+  <box id="top-bar" class="row space-between">
+    <box class="row gap-md">
+      <label id="title-badge" class="badge">OBSIDIAN CRYPT 3D</label>
+      <label id="score-label" class="stat">SCORE {{ score:05d }}</label>
+      <label id="gems-label" class="gold">RELICS {{ relics }}/{{ total_relics }}</label>
+    </box>
+    <box class="row gap-md">
+      <label id="hp-label" class="hp">HP {{ hp }}/{{ max_hp }}</label>
+      <progress id="hp-bar" value="{{ hp }}" max="{{ max_hp }}" />
+    </box>
+  </box>
+
+  <box id="banner-box" class="banner hidden">
+    <label id="banner-text" class="banner-text">{{ banner }}</label>
+  </box>
+
+  <box id="controls-bar" class="row">
+    <label class="hint">WASD/ARROWS: Move   Q/E: Orbit Camera   SPACE: Dash Pulse   R: Reset   ESC: Quit</label>
+  </box>
+</ui>

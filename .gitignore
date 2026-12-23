@@ -1,0 +1,45 @@
+# Python / uv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+coverage/
+coverage-python/
+coverage-rust/
+
+# Rust / Cargo
+target/
+**/*.rs.bk
+
+# Packaging / Exports (Nuitka / PyInstaller / Debian)
+*.spec
+*.build/
+*.dist/
+*.onefile-build/
+*.deb
+*.AppImage
+/dist/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Astro Documentation Site
+docs-site/node_modules/
+docs-site/dist/
+docs-site/.astro/

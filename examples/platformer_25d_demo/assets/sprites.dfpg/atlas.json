@@ -1,0 +1,158 @@
+{
+  "version": "1.0",
+  "name": "skybridge_25d_sprites",
+  "graphs": [
+    {
+      "id": 1,
+      "alias": "hero_idle",
+      "image": "hero_idle.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 15
+        },
+        {
+          "id": 1,
+          "x": 8,
+          "y": 15
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "alias": "hero_run1",
+      "image": "hero_run1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 15
+        },
+        {
+          "id": 1,
+          "x": 8,
+          "y": 15
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "alias": "hero_run2",
+      "image": "hero_run2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 15
+        },
+        {
+          "id": 1,
+          "x": 8,
+          "y": 15
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "alias": "hero_jump",
+      "image": "hero_jump.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 15
+        },
+        {
+          "id": 1,
+          "x": 8,
+          "y": 15
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "alias": "coin_1",
+      "image": "coin_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 6,
+          "y": 6
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "alias": "coin_2",
+      "image": "coin_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 6,
+          "y": 6
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "alias": "slime_1",
+      "image": "slime_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 7,
+          "y": 11
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "alias": "slime_2",
+      "image": "slime_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 7,
+          "y": 11
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "alias": "flag_1",
+      "image": "flag_1.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 23
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "alias": "flag_2",
+      "image": "flag_2.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 8,
+          "y": 23
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "alias": "sparkle",
+      "image": "sparkle.png",
+      "control_points": [
+        {
+          "id": 0,
+          "x": 4,
+          "y": 4
+        }
+      ]
+    }
+  ]
+}

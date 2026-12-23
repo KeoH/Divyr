@@ -1,0 +1,1000 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://divyr.dev/protocol/schema.json",
+  "title": "Divyr Debug IPC Protocol (JSON-RPC 2.0) v1.3",
+  "description": "Newline-delimited JSON-RPC 2.0 over TCP (default 127.0.0.1:19890) for communication between divyr-studio (Rust IDE) and the divyr runtime (Python).",
+  "x-transport": {
+    "protocol": "tcp",
+    "default_host": "127.0.0.1",
+    "default_port": 19890,
+    "framing": "newline-delimited-json",
+    "encoding": "utf-8",
+    "cli_flag": "--debug-port"
+  },
+  "x-error-codes": {
+    "-32700": "Parse error",
+    "-32600": "Invalid Request",
+    "-32601": "Method not found",
+    "-32602": "Invalid params",
+    "-32603": "Internal error",
+    "-32001": "Process not found",
+    "-32002": "Invalid signal",
+    "-32003": "Invalid engine state",
+    "-32004": "UI_DOCUMENT_NOT_FOUND",
+    "-32005": "UI_NODE_NOT_FOUND"
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/Request" },
+    { "$ref": "#/$defs/SuccessResponse" },
+    { "$ref": "#/$defs/ErrorResponse" }
+  ],
+  "$defs": {
+    "RequestId": {
+      "oneOf": [
+        { "type": "integer" },
+        { "type": "string" }
+      ]
+    },
+    "Rect4": {
+      "type": "array",
+      "description": "[x, y, width, height] in logical canvas coordinates.",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" }
+      ],
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "Edges4": {
+      "type": "array",
+      "description": "[top, right, bottom, left] edge sizes in pixels.",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" }
+      ],
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "SignalType": {
+      "type": "string",
+      "enum": [
+        "S_KILL",
+        "S_SLEEP",
+        "S_FREEZE",
+        "S_WAKEUP",
+        "S_KILL_TREE",
+        "S_SLEEP_TREE",
+        "S_FREEZE_TREE",
+        "S_WAKEUP_TREE"
+      ]
+    },
+    "ProcessState": {
+      "type": "string",
+      "enum": ["ALIVE", "SLEEPING", "FROZEN", "DEAD"]
+    },
+    "ProcessSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "state",
+        "father_id",
+        "son_id",
+        "bigbro_id",
+        "smallbro_id",
+        "x",
+        "y",
+        "z",
+        "graph",
+        "fpg",
+        "size",
+        "angle",
+        "alpha",
+        "flags",
+        "priority"
+      ],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "type": { "type": "string" },
+        "state": { "$ref": "#/$defs/ProcessState" },
+        "father_id": { "type": ["integer", "null"] },
+        "son_id": { "type": ["integer", "null"] },
+        "bigbro_id": { "type": ["integer", "null"] },
+        "smallbro_id": { "type": ["integer", "null"] },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "graph": { "type": "integer", "minimum": 0 },
+        "fpg": { "type": "integer", "minimum": 0 },
+        "size": { "type": "number" },
+        "angle": { "type": "number" },
+        "alpha": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "flags": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3,
+          "description": "Bitmask: 0=none, 1=flip_h, 2=flip_v, 3=flip_hv"
+        },
+        "priority": { "type": "integer" },
+        "space": {
+          "type": "string",
+          "enum": ["2d", "3d", "billboard"],
+          "default": "2d"
+        },
+        "rot": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "number" },
+            { "type": "number" },
+            { "type": "number" }
+          ],
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scale3d": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "number" },
+            { "type": "number" },
+            { "type": "number" }
+          ],
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "model": { "type": ["string", "null"] },
+        "billboard": { "type": ["string", "null"] },
+        "visible": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ProcessDetail": {
+      "allOf": [
+        { "$ref": "#/$defs/ProcessSummary" },
+        {
+          "type": "object",
+          "required": ["frame_percent", "children_ids", "locals"],
+          "properties": {
+            "frame_percent": { "type": "number" },
+            "children_ids": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 1 }
+            },
+            "locals": {
+              "type": "object",
+              "description": "User-defined process attributes serialized as JSON values or repr strings.",
+              "additionalProperties": true
+            }
+          }
+        }
+      ]
+    },
+    "UiPseudoState": {
+      "type": "string",
+      "enum": ["hover", "active", "focus", "disabled"]
+    },
+    "UiNodeSummary": {
+      "type": "object",
+      "required": [
+        "node_id",
+        "tag",
+        "id",
+        "classes",
+        "rect",
+        "visible",
+        "interactive",
+        "pseudo_states",
+        "children"
+      ],
+      "properties": {
+        "node_id": { "type": "string" },
+        "tag": { "type": "string" },
+        "id": { "type": ["string", "null"] },
+        "classes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "rect": { "$ref": "#/$defs/Rect4" },
+        "visible": { "type": "boolean" },
+        "interactive": { "type": "boolean" },
+        "pseudo_states": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiPseudoState" }
+        },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiNodeSummary" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiDocumentSummary": {
+      "type": "object",
+      "required": ["doc_id", "path", "z", "visible", "owner_pid", "root"],
+      "properties": {
+        "doc_id": { "type": "string" },
+        "path": { "type": "string" },
+        "z": { "type": "integer" },
+        "visible": { "type": "boolean" },
+        "owner_pid": { "type": ["integer", "null"] },
+        "coordinate_space": {
+          "type": "string",
+          "enum": ["logical", "window"],
+          "default": "logical"
+        },
+        "root": {
+          "oneOf": [
+            { "$ref": "#/$defs/UiNodeSummary" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiBoxModel": {
+      "type": "object",
+      "required": ["content", "padding", "border", "margin"],
+      "properties": {
+        "content": { "$ref": "#/$defs/Rect4" },
+        "padding": { "$ref": "#/$defs/Edges4" },
+        "border": { "$ref": "#/$defs/Edges4" },
+        "margin": { "$ref": "#/$defs/Edges4" }
+      },
+      "additionalProperties": false
+    },
+    "UiNodeDetail": {
+      "type": "object",
+      "required": [
+        "doc_id",
+        "node_id",
+        "tag",
+        "id",
+        "classes",
+        "rect",
+        "visible",
+        "interactive",
+        "pseudo_states",
+        "text",
+        "attrs",
+        "inline_style",
+        "computed_style",
+        "box_model",
+        "bindings"
+      ],
+      "properties": {
+        "doc_id": { "type": "string" },
+        "node_id": { "type": "string" },
+        "tag": { "type": "string" },
+        "id": { "type": ["string", "null"] },
+        "classes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "rect": { "$ref": "#/$defs/Rect4" },
+        "visible": { "type": "boolean" },
+        "interactive": { "type": "boolean" },
+        "pseudo_states": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiPseudoState" }
+        },
+        "text": { "type": "string" },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "inline_style": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "computed_style": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "box_model": { "$ref": "#/$defs/UiBoxModel" },
+        "bindings": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "value": {
+          "type": ["string", "number", "null"],
+          "description": "Current widget value for <input>, <slider>, or <progress>."
+        },
+        "scroll_offset": {
+          "type": "array",
+          "description": "[scroll_x, scroll_y] current scroll offset in pixels.",
+          "prefixItems": [
+            { "type": "number" },
+            { "type": "number" }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiErrorEntry": {
+      "type": "object",
+      "required": ["file", "line", "col", "message"],
+      "properties": {
+        "file": { "type": "string" },
+        "line": { "type": ["integer", "null"] },
+        "col": { "type": ["integer", "null"] },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "EmptyParams": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "PingRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "ping" },
+        "params": { "$ref": "#/$defs/EmptyParams" }
+      },
+      "additionalProperties": false
+    },
+    "PingResult": {
+      "type": "object",
+      "required": ["pong", "engine_version", "protocol_version", "pid"],
+      "properties": {
+        "pong": { "const": true },
+        "engine_version": { "type": "string" },
+        "protocol_version": { "type": "string", "enum": ["1.0", "1.1", "1.2", "1.3"] },
+        "pid": { "type": "integer" },
+        "mode": { "type": "string", "enum": ["2d", "2.5d", "3d"] },
+        "backend": { "type": "string", "enum": ["raylib", "headless"] }
+      },
+      "additionalProperties": false
+    },
+    "PauseRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "pause" },
+        "params": { "$ref": "#/$defs/EmptyParams" }
+      },
+      "additionalProperties": false
+    },
+    "PauseResult": {
+      "type": "object",
+      "required": ["paused", "frame_number"],
+      "properties": {
+        "paused": { "const": true },
+        "frame_number": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "ResumeRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "resume" },
+        "params": { "$ref": "#/$defs/EmptyParams" }
+      },
+      "additionalProperties": false
+    },
+    "ResumeResult": {
+      "type": "object",
+      "required": ["paused", "frame_number"],
+      "properties": {
+        "paused": { "const": false },
+        "frame_number": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "StepFrameRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "step_frame" },
+        "params": {
+          "type": "object",
+          "properties": {
+            "count": { "type": "integer", "minimum": 1, "default": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "StepFrameResult": {
+      "type": "object",
+      "required": ["paused", "frame_number", "steps_executed"],
+      "properties": {
+        "paused": { "const": true },
+        "frame_number": { "type": "integer", "minimum": 0 },
+        "steps_executed": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "GetProcessTreeRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "get_process_tree" },
+        "params": { "$ref": "#/$defs/EmptyParams" }
+      },
+      "additionalProperties": false
+    },
+    "GetProcessTreeResult": {
+      "type": "object",
+      "required": ["frame_number", "paused", "processes"],
+      "properties": {
+        "frame_number": { "type": "integer", "minimum": 0 },
+        "paused": { "type": "boolean" },
+        "processes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ProcessSummary" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "GetProcessDetailRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "get_process_detail" },
+        "params": {
+          "type": "object",
+          "required": ["process_id"],
+          "properties": {
+            "process_id": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "GetProcessDetailResult": {
+      "$ref": "#/$defs/ProcessDetail"
+    },
+    "SendSignalRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "send_signal" },
+        "params": {
+          "type": "object",
+          "required": ["process_id", "signal"],
+          "properties": {
+            "process_id": { "type": "integer", "minimum": 1 },
+            "signal": { "$ref": "#/$defs/SignalType" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "SendSignalResult": {
+      "type": "object",
+      "required": ["ok", "affected_ids"],
+      "properties": {
+        "ok": { "const": true },
+        "affected_ids": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "GetTelemetryRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "get_telemetry" },
+        "params": { "$ref": "#/$defs/EmptyParams" }
+      },
+      "additionalProperties": false
+    },
+    "GetTelemetryResult": {
+      "type": "object",
+      "required": [
+        "fps",
+        "frame_time_ms",
+        "logic_ms",
+        "render_ms",
+        "ui_ms",
+        "process_count",
+        "ui_node_count",
+        "paused",
+        "frame_number"
+      ],
+      "properties": {
+        "fps": { "type": "number", "minimum": 0 },
+        "frame_time_ms": { "type": "number", "minimum": 0 },
+        "logic_ms": { "type": "number", "minimum": 0 },
+        "render_ms": { "type": "number", "minimum": 0 },
+        "ui_ms": { "type": "number", "minimum": 0 },
+        "process_count": { "type": "integer", "minimum": 0 },
+        "ui_node_count": { "type": "integer", "minimum": 0 },
+        "paused": { "type": "boolean" },
+        "frame_number": { "type": "integer", "minimum": 0 },
+        "draw_calls": { "type": "integer", "minimum": 0 },
+        "triangles": { "type": "integer", "minimum": 0 },
+        "physics_ms": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "GetUiTreeRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "get_ui_tree" },
+        "params": {
+          "type": "object",
+          "properties": {
+            "doc_id": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "GetUiTreeResult": {
+      "type": "object",
+      "required": ["frame_number", "documents"],
+      "properties": {
+        "frame_number": { "type": "integer", "minimum": 0 },
+        "documents": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiDocumentSummary" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "GetUiNodeDetailRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "get_ui_node_detail" },
+        "params": {
+          "type": "object",
+          "required": ["doc_id", "node_id"],
+          "properties": {
+            "doc_id": { "type": "string" },
+            "node_id": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "GetUiNodeDetailResult": {
+      "$ref": "#/$defs/UiNodeDetail"
+    },
+    "ReloadUiRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "reload_ui" },
+        "params": {
+          "type": "object",
+          "properties": {
+            "path": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ReloadUiResult": {
+      "type": "object",
+      "required": ["ok", "reloaded", "errors"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "reloaded": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "errors": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiErrorEntry" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SetUiInlineStyleRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "set_ui_inline_style" },
+        "params": {
+          "type": "object",
+          "required": ["doc_id", "node_id", "properties"],
+          "properties": {
+            "doc_id": { "type": "string" },
+            "node_id": { "type": "string" },
+            "properties": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "SetUiInlineStyleResult": {
+      "type": "object",
+      "required": ["ok", "rect"],
+      "properties": {
+        "ok": { "const": true },
+        "rect": { "$ref": "#/$defs/Rect4" }
+      },
+      "additionalProperties": false
+    },
+    "HighlightUiNodeRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "highlight_ui_node" },
+        "params": {
+          "type": "object",
+          "properties": {
+            "doc_id": { "type": ["string", "null"] },
+            "node_id": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "HighlightUiNodeResult": {
+      "type": "object",
+      "required": ["ok"],
+      "properties": {
+        "ok": { "const": true }
+      },
+      "additionalProperties": false
+    },
+    "Vec3": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" }
+      ],
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "Camera3DState": {
+      "type": "object",
+      "required": ["position", "target", "up", "fov", "projection"],
+      "properties": {
+        "position": { "$ref": "#/$defs/Vec3" },
+        "target": { "$ref": "#/$defs/Vec3" },
+        "up": { "$ref": "#/$defs/Vec3" },
+        "fov": { "type": "number" },
+        "projection": { "type": "string", "enum": ["perspective", "orthographic"] },
+        "near": { "type": "number" },
+        "far": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "Light3DState": {
+      "type": "object",
+      "required": ["kind", "position", "color", "intensity", "enabled"],
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "kind": { "type": "string", "enum": ["ambient", "directional", "point", "spot"] },
+        "position": { "$ref": "#/$defs/Vec3" },
+        "direction": { "$ref": "#/$defs/Vec3" },
+        "color": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "integer", "minimum": 0, "maximum": 255 },
+            { "type": "integer", "minimum": 0, "maximum": 255 },
+            { "type": "integer", "minimum": 0, "maximum": 255 }
+          ],
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "intensity": { "type": "number" },
+        "enabled": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "DebugDraw3DState": {
+      "type": "object",
+      "required": ["wireframe", "colliders", "grid", "axes", "raycasts"],
+      "properties": {
+        "wireframe": { "type": "boolean" },
+        "colliders": { "type": "boolean" },
+        "grid": { "type": "boolean" },
+        "axes": { "type": "boolean" },
+        "raycasts": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "GetScene3dRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "get_scene_3d" },
+        "params": { "$ref": "#/$defs/EmptyParams" }
+      },
+      "additionalProperties": false
+    },
+    "GetScene3dResult": {
+      "type": "object",
+      "required": ["active_camera", "lights", "fog", "debug_draw", "models_loaded", "shaders_loaded"],
+      "properties": {
+        "active_camera": {
+          "oneOf": [
+            { "$ref": "#/$defs/Camera3DState" },
+            { "type": "null" }
+          ]
+        },
+        "lights": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Light3DState" }
+        },
+        "fog": {
+          "type": ["object", "null"],
+          "additionalProperties": true
+        },
+        "debug_draw": { "$ref": "#/$defs/DebugDraw3DState" },
+        "models_loaded": { "type": "integer", "minimum": 0 },
+        "shaders_loaded": { "type": "integer", "minimum": 0 },
+        "post_effects": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "lights_2d_count": { "type": "integer", "minimum": 0 },
+        "physics_2d_bodies": { "type": "integer", "minimum": 0 },
+        "physics_3d_bodies": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "SetDebugDraw3dRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "set_debug_draw_3d" },
+        "params": {
+          "type": "object",
+          "properties": {
+            "wireframe": { "type": "boolean" },
+            "colliders": { "type": "boolean" },
+            "grid": { "type": "boolean" },
+            "axes": { "type": "boolean" },
+            "raycasts": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "SetDebugDraw3dResult": {
+      "type": "object",
+      "required": ["ok", "debug_draw"],
+      "properties": {
+        "ok": { "const": true },
+        "debug_draw": { "$ref": "#/$defs/DebugDraw3DState" }
+      },
+      "additionalProperties": false
+    },
+    "ReloadShaderRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "reload_shader" },
+        "params": {
+          "type": "object",
+          "properties": {
+            "path": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ReloadShaderResult": {
+      "type": "object",
+      "required": ["ok", "reloaded", "errors"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "reloaded": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "errors": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SetProcessTransformRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "set_process_transform" },
+        "params": {
+          "type": "object",
+          "required": ["process_id"],
+          "properties": {
+            "process_id": { "type": "integer", "minimum": 1 },
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "z": { "type": "number" },
+            "rx": { "type": "number" },
+            "ry": { "type": "number" },
+            "rz": { "type": "number" },
+            "scale": { "type": "number" },
+            "scale3d": { "$ref": "#/$defs/Vec3" },
+            "angle": { "type": "number" },
+            "size": { "type": "number" },
+            "visible": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "SetProcessTransformResult": {
+      "type": "object",
+      "required": ["ok", "process"],
+      "properties": {
+        "ok": { "const": true },
+        "process": { "$ref": "#/$defs/ProcessSummary" }
+      },
+      "additionalProperties": false
+    },
+    "SetPostEffectsRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "method": { "const": "set_post_effects" },
+        "params": {
+          "type": "object",
+          "required": ["effects"],
+          "properties": {
+            "effects": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "SetPostEffectsResult": {
+      "type": "object",
+      "required": ["ok", "post_effects"],
+      "properties": {
+        "ok": { "const": true },
+        "post_effects": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Request": {
+      "oneOf": [
+        { "$ref": "#/$defs/PingRequest" },
+        { "$ref": "#/$defs/PauseRequest" },
+        { "$ref": "#/$defs/ResumeRequest" },
+        { "$ref": "#/$defs/StepFrameRequest" },
+        { "$ref": "#/$defs/GetProcessTreeRequest" },
+        { "$ref": "#/$defs/GetProcessDetailRequest" },
+        { "$ref": "#/$defs/SendSignalRequest" },
+        { "$ref": "#/$defs/GetTelemetryRequest" },
+        { "$ref": "#/$defs/GetUiTreeRequest" },
+        { "$ref": "#/$defs/GetUiNodeDetailRequest" },
+        { "$ref": "#/$defs/ReloadUiRequest" },
+        { "$ref": "#/$defs/SetUiInlineStyleRequest" },
+        { "$ref": "#/$defs/HighlightUiNodeRequest" },
+        { "$ref": "#/$defs/GetScene3dRequest" },
+        { "$ref": "#/$defs/SetDebugDraw3dRequest" },
+        { "$ref": "#/$defs/ReloadShaderRequest" },
+        { "$ref": "#/$defs/SetProcessTransformRequest" },
+        { "$ref": "#/$defs/SetPostEffectsRequest" }
+      ]
+    },
+    "SuccessResponse": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "result"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": {
+          "oneOf": [
+            { "$ref": "#/$defs/RequestId" },
+            { "type": "null" }
+          ]
+        },
+        "result": {
+          "oneOf": [
+            { "$ref": "#/$defs/PingResult" },
+            { "$ref": "#/$defs/PauseResult" },
+            { "$ref": "#/$defs/ResumeResult" },
+            { "$ref": "#/$defs/StepFrameResult" },
+            { "$ref": "#/$defs/GetProcessTreeResult" },
+            { "$ref": "#/$defs/GetProcessDetailResult" },
+            { "$ref": "#/$defs/SendSignalResult" },
+            { "$ref": "#/$defs/GetTelemetryResult" },
+            { "$ref": "#/$defs/GetUiTreeResult" },
+            { "$ref": "#/$defs/GetUiNodeDetailResult" },
+            { "$ref": "#/$defs/ReloadUiResult" },
+            { "$ref": "#/$defs/SetUiInlineStyleResult" },
+            { "$ref": "#/$defs/HighlightUiNodeResult" },
+            { "$ref": "#/$defs/GetScene3dResult" },
+            { "$ref": "#/$defs/SetDebugDraw3dResult" },
+            { "$ref": "#/$defs/ReloadShaderResult" },
+            { "$ref": "#/$defs/SetProcessTransformResult" },
+            { "$ref": "#/$defs/SetPostEffectsResult" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "error"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": {
+          "oneOf": [
+            { "$ref": "#/$defs/RequestId" },
+            { "type": "null" }
+          ]
+        },
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "integer" },
+            "message": { "type": "string" },
+            "data": {}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

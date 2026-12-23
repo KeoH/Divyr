@@ -1,0 +1,1013 @@
+---
+title: Personajes, Animaciones y Máquina de Estados
+description: Aprende a diseñar personajes 2D responsivos en Divyr con una Máquina de Estados Finita (FSM), tabla declarativa de animaciones, coyote time, jump buffering, colisiones con Tilemap por ejes X/Y, combate con hitboxes temporales y depuración en vivo.
+---
+
+import { Steps, Aside, Tabs, TabItem, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr v0.6.0" variant="tip" /> <Badge text="Tutorial práctico" variant="note" />
+
+Un buen juego de acción o plataformas se decide en los primeros cinco segundos de control: ¿responde el salto cuando el jugador espera?, ¿se siente limpio el golpe de espada?, ¿las animaciones encajan sin parpadeos ni estados rotos?
+
+En este tutorial construiremos un controlador completo de personaje en **Divyr** combinando la filosofía de procesos independientes (`divyr.Process` + `yield frame()`) con una **Máquina de Estados Finita (FSM)** sólida, física 2D con *game feel* profesional, colisiones sin atascos contra `Tilemap`, combate mediante procesos hijo y depuración en tiempo real desde **Divyr Studio**.
+
+---
+
+## 1. Por qué usar una Máquina de Estados (FSM) con `Process`
+
+Al principio, casi todo el mundo programa un personaje usando banderas booleanas sueltas:
+
+```python
+# ❌ Antipatrón: explosión combinatoria de booleanos ("código espagueti")
+if self.is_jumping and not self.is_attacking and not self.is_hurt and not self.is_dead:
+    ...
+elif self.is_attacking and self.on_ground and not self.is_hurt:
+    ...
+```
+
+Con solo 5 booleanos existen `2⁵ = 32` combinaciones posibles, la mayoría **ilegales** (¿puede el personaje estar muerto, atacando y saltando a la vez?). Cada vez que añades una mecánica nueva (agacharse, escalar, hacer *dash*), aparecen bugs sutiles en todos los `if/elif` anteriores.
+
+Una **Máquina de Estados Finita (FSM)** elimina el problema garantizando una regla simple: **en cualquier fotograma, el personaje está exactamente en un único estado** (`IDLE`, `RUN`, `JUMP`, `FALL`, `ATTACK`, `HURT` o `DEAD`), y cada estado decide explícitamente a qué otros estados puede transicionar.
+
+<Aside type="caution" title="Regla crítica en Divyr: NUNCA sobrescribas self.state">
+La clase base `divyr.Process` ya reserva el atributo `self.state` para el ciclo de vida interno del planificador (`ProcessState.ALIVE`, `SLEEPING`, `FROZEN`, `DEAD`). Si asignaras tu estado de animación a `self.state`, romperías el planificador y las colisiones del motor.
+
+Usa siempre un nombre propio como **`self.fsm_state`**. Además, al no ser un atributo reservado del motor, `fsm_state` aparecerá automáticamente en el panel **`locals`** del Live Debugger de `divyr-studio`.
+</Aside>
+
+### Mapa de estados y transiciones
+
+```text
+                       ┌──────────────────┐
+              ┌───────►│       IDLE       │◄───────┐
+              │        └────┬────────┬────┘        │
+        |vx| < eps          │        │         aterriza
+              │      mover  │        │ salto    (on_ground)
+              │             ▼        ▼             │
+         ┌────┴─────┐  ┌──────────────────┐   ┌────┴─────┐
+         │   RUN    ├──►│      JUMP       ├──►│   FALL   │
+         └────┬─────┘  └────────┬─────────┘   └────▲─────┘
+              │                 │ vy > 0           │
+       ataque │                 └──────────────────┘
+              ▼
+         ┌──────────┐   fin de animación
+         │  ATTACK  ├─────────────────────► IDLE / FALL
+         └──────────┘
+
+    (Desde cualquier estado vivo, al recibir daño)
+         ──────► ┌──────────┐ ──► fin hitstun (hp > 0) ──► IDLE / FALL
+                 │   HURT   │
+                 └────┬─────┘
+                      │ hp <= 0
+                      ▼
+                 ┌──────────┐
+                 │   DEAD   │  (estado terminal)
+                 └──────────┘
+```
+
+| Estado actual | Disparador / Condición | Estado destino | Acción al entrar (`enter_state`) |
+| :--- | :--- | :--- | :--- |
+| `IDLE` | Entrada horizontal (`move != 0`) | `RUN` | Reinicia ciclo de carrera |
+| `IDLE`, `RUN` | Salto (o *jump buffer*) + `on_ground` o *coyote time* | `JUMP` | Aplica `vy = JUMP_SPEED`, reproduce SFX |
+| `IDLE`, `RUN` | Pierde suelo sin saltar (`not on_ground`) | `FALL` | Activa ventana de *coyote time* |
+| `IDLE`, `RUN`, `JUMP`, `FALL` | Pulsa ataque (`key_pressed("x")` / `"j"`) | `ATTACK` | Reinicia animación, genera `AttackHitbox` en el frame activo |
+| `JUMP` | Velocidad vertical pasa a positiva (`vy >= 0`) | `FALL` | Cambia a pose de caída |
+| `FALL` | Toca suelo (`on_ground == True`) | `IDLE` o `RUN` | Limpia `vy`, comprueba *jump buffer* |
+| `ATTACK` | Termina el clip de ataque (`anim_finished`) | `IDLE`, `RUN` o `FALL` | Libera el bloqueo de movimiento |
+| Cualquiera (excepto `DEAD`) | Recibe impacto y `invuln_timer == 0` | `HURT` (o `DEAD`) | Aplica *knockback*, `hitstun`, `invuln_timer` |
+| `HURT` | Termina `hitstun_timer` | `IDLE` o `FALL` | Devuelve el control al jugador |
+
+---
+
+## 2. Estructura del personaje y tabla de animaciones
+
+En lugar de repartir `if anim_tick // 8` por toda la lógica de movimiento, separamos **qué animación corresponde a cada estado** en una tabla declarativa.
+
+Usar `class HeroState(str, Enum)` tiene dos ventajas enormes: es seguro frente a errores tipográficos en Python **y** se serializa como texto legible (`"IDLE"`, `"RUN"`, `"ATTACK"`) en el inspector de **Divyr Studio**.
+
+```python title="Estados, puntos de control y tabla de animaciones"
+from dataclasses import dataclass
+from enum import Enum, IntEnum
+
+
+class HeroState(str, Enum):
+    IDLE = "IDLE"
+    RUN = "RUN"
+    JUMP = "JUMP"
+    FALL = "FALL"
+    ATTACK = "ATTACK"
+    HURT = "HURT"
+    DEAD = "DEAD"
+
+
+class HeroCP(IntEnum):
+    """IDs numéricos de control_points definidos en el .dfpg del personaje."""
+    CENTER = 0
+    FEET = 1
+    HEAD = 2
+    HAND = 3
+
+
+@dataclass(frozen=True)
+class AnimClip:
+    frames: tuple[str, ...]
+    fps: float = 10.0
+    loop: bool = True
+
+
+ANIMATIONS: dict[HeroState, AnimClip] = {
+    HeroState.IDLE:   AnimClip(("hero_idle",), fps=4.0, loop=True),
+    HeroState.RUN:    AnimClip(("hero_run1", "hero_run2"), fps=10.0, loop=True),
+    HeroState.JUMP:   AnimClip(("hero_jump",), fps=8.0, loop=False),
+    HeroState.FALL:   AnimClip(("hero_fall",), fps=8.0, loop=False),
+    HeroState.ATTACK: AnimClip(("hero_atk1", "hero_atk2", "hero_atk3"), fps=16.0, loop=False),
+    HeroState.HURT:   AnimClip(("hero_hurt",), fps=8.0, loop=False),
+    HeroState.DEAD:   AnimClip(("hero_dead",), fps=6.0, loop=False),
+}
+```
+
+### Transición limpia y avance de animación
+
+La clave para que nunca haya «fotogramas fantasma» de la animación anterior es centralizar todo cambio de estado en un único método `enter_state()` que:
+
+1. Ignora cambios redundantes si ya estás en ese estado (salvo que pases `force=True`, útil si encadenas un nuevo golpe).
+2. Reinicia el índice de fotograma y el temporizador.
+3. Asigna inmediatamente `self.graph` al **primer frame** del nuevo clip.
+
+```python title="Métodos enter_state() y step_animation() dentro de Player"
+def enter_state(self, new_state: HeroState, *, force: bool = False) -> None:
+    if self.fsm_state == new_state and not force:
+        return
+    self.fsm_state = new_state
+    self.state_frames = 0
+    self.anim_index = 0
+    self.anim_timer = 0.0
+    self.anim_finished = False
+    clip = ANIMATIONS[new_state]
+    self.graph = clip.frames[0]
+
+def step_animation(self, dt: float = 1.0 / 60.0) -> None:
+    clip = ANIMATIONS[self.fsm_state]
+    if self.anim_finished or len(clip.frames) == 0:
+        return
+    if len(clip.frames) == 1:
+        # Un clip de 1 frame no cíclico se considera completado tras su duración
+        if not clip.loop:
+            self.anim_timer += dt
+            if self.anim_timer >= 1.0 / max(0.1, clip.fps):
+                self.anim_finished = True
+        return
+
+    self.anim_timer += dt
+    frame_duration = 1.0 / max(0.1, clip.fps)
+    while self.anim_timer >= frame_duration:
+        self.anim_timer -= frame_duration
+        if self.anim_index + 1 < len(clip.frames):
+            self.anim_index += 1
+        elif clip.loop:
+            self.anim_index = 0
+        else:
+            self.anim_finished = True
+            break
+    self.graph = clip.frames[self.anim_index]
+```
+
+Para orientar el sprite según la dirección a la que mira el personaje (`self.facing` en `{-1, +1}`), solo actualizamos `self.flags` usando las constantes oficiales de Divyr:
+
+```python
+from divyr import FLAG_FLIP_H, FLAG_NONE
+
+# Actualizar espejo horizontal (si el sprite base mira a la derecha)
+self.flags = FLAG_FLIP_H if self.facing < 0 else FLAG_NONE
+```
+
+---
+
+## 3. Movimiento 2D y *Game Feel*
+
+La diferencia entre un juego de plataformas que se siente «robótico» y uno que apetece jugar durante horas está en cinco pequeños ajustes que caben en menos de 40 líneas dentro de `while True: ... yield frame()`:
+
+1. **Aceleración y fricción separadas (suelo vs. aire):** arrancar y frenar con inercia controlada en el suelo, pero con menor control lateral en el aire para dar peso al salto.
+2. **Gravedad asimétrica y velocidad terminal (`MAX_FALL`):** aplicar una gravedad ligeramente mayor al caer (`GRAVITY_FALL > GRAVITY_RISE`) da saltos ágiles y contundentes; limitar `vy <= MAX_FALL` evita atravesar plataformas delgadas (*tunneling*).
+3. **Salto de altura variable (*jump cut*):** si el jugador suelta la tecla de salto mientras todavía asciende (`vy < 0`), recortamos `vy *= 0.5` para permitir saltitos precisos y saltos completos con la misma tecla.
+4. ***Coyote Time* (`COYOTE_FRAMES = 6`):** al salir caminando del borde de una plataforma, el jugador conserva `~100 ms` (6 fotogramas a 60 FPS) de margen en los que aún puede saltar.
+5. ***Jump Buffering* (`JUMP_BUFFER_FRAMES = 6`):** si el jugador pulsa salto unos fotogramas *antes* de tocar el suelo, memorizamos la intención durante 6 fotogramas y lanzamos el salto en el instante exacto en que aterriza.
+
+<Tabs>
+  <TabItem label="Con Game Feel (recomendado)">
+
+```python
+# Constantes afinadas para resolución lógica 320x180 a 60 FPS
+MAX_SPEED = 2.2
+GROUND_ACCEL = 0.35
+GROUND_FRICTION = 0.28
+AIR_ACCEL = 0.20
+AIR_FRICTION = 0.06
+
+JUMP_SPEED = -4.9
+GRAVITY_RISE = 0.22
+GRAVITY_FALL = 0.30
+MAX_FALL = 5.2
+
+COYOTE_FRAMES = 6       # 100 ms a 60 FPS
+JUMP_BUFFER_FRAMES = 6  # 100 ms a 60 FPS
+
+# Dentro de while True:
+# 1. Aceleración y fricción horizontal
+accel = GROUND_ACCEL if self.on_ground else AIR_ACCEL
+friction = GROUND_FRICTION if self.on_ground else AIR_FRICTION
+
+if move_dir != 0.0:
+    self.vx += move_dir * accel
+    self.vx = max(-MAX_SPEED, min(MAX_SPEED, self.vx))
+else:
+    if abs(self.vx) <= friction:
+        self.vx = 0.0
+    else:
+        self.vx -= friction if self.vx > 0 else -friction
+
+# 2. Temporizadores de Coyote Time y Jump Buffering
+if self.on_ground:
+    self.coyote_timer = COYOTE_FRAMES
+elif self.coyote_timer > 0:
+    self.coyote_timer -= 1
+
+if jump_just_pressed:
+    self.jump_buffer = JUMP_BUFFER_FRAMES
+elif self.jump_buffer > 0:
+    self.jump_buffer -= 1
+
+# 3. Ejecutar salto si coinciden buffer + coyote
+if self.jump_buffer > 0 and self.coyote_timer > 0:
+    self.vy = JUMP_SPEED
+    self.on_ground = False
+    self.coyote_timer = 0
+    self.jump_buffer = 0
+    self.enter_state(HeroState.JUMP)
+
+# 4. Salto variable (recortar impulso al soltar la tecla subiendo)
+if jump_released and self.vy < -1.5:
+    self.vy *= 0.5
+
+# 5. Gravedad asimétrica + velocidad terminal
+grav = GRAVITY_RISE if self.vy < 0 else GRAVITY_FALL
+self.vy = min(MAX_FALL, self.vy + grav)
+```
+
+  </TabItem>
+  <TabItem label="Física básica (comparativa)">
+
+```python
+# Control instantáneo sin inercia, sin coyote time ni jump buffer:
+# útil para prototipar en 2 minutos, pero mucho más duro de controlar.
+self.vx = move_dir * 2.0
+if self.on_ground and jump_just_pressed:
+    self.vy = -4.8
+    self.on_ground = False
+self.vy = min(5.0, self.vy + 0.24)
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="tip" title="¿Por qué no usamos dt variable en el movimiento?">
+Divyr ejecuta la lógica con un **paso temporal fijo** (*fixed timestep*, por defecto `fps = 60` en `divyr.toml`). Trabajar en píxeles/fotograma y contadores enteros de fotogramas (`coyote_timer = 6`) garantiza física 100% determinista — clave para que tus saltos siempre alcancen exactamente la misma plataforma y para depurar paso a paso con *Step Frame* en el Live Debugger.
+</Aside>
+
+---
+
+## 4. Colisiones con Tilemap y separación por ejes (X luego Y)
+
+En Divyr, un nivel de plataformas se diseña en el **Editor de Tilemaps** de `divyr-studio` y se guarda como JSON (`assets/level1.tilemap.json`). Cada capa tiene un atributo booleano `solid`: las capas decorativas (`sky`, `clouds`, `hills`) usan `solid: false` y paralaje `< 1.0`, mientras que el terreno (`terrain` / `ground`) usa `solid: true`.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-tilemap-editor.png"
+    alt="Editor de Tilemaps de Divyr Studio mostrando el nivel de platformer_demo con capas de paralaje y terreno sólido"
+  />
+  <figcaption>
+    El <strong>Editor de Tilemaps</strong> de <code>divyr-studio</code> editando <code>examples/platformer_demo/assets/level1.tilemap.json</code> con capas de fondo y terreno marcado como <code>solid: true</code>.
+  </figcaption>
+</figure>
+
+### Por qué debes resolver X e Y por separado
+
+Si aplicaras `self.x += self.vx` y `self.y += self.vy` a la vez y comprobaras `tilemap.collides_rect(...)`, al chocar en diagonal contra una esquina no sabrías si empujar al jugador horizontalmente (pared) o verticalmente (suelo). El resultado típico es quedarse atascado en las uniones entre tiles o atravesar el suelo.
+
+La solución estándar y robusta es **separar el movimiento en dos pasos independientes**:
+
+<Steps>
+
+1. **Define una caja física (*collider* AABB) estable**
+
+   No uses el tamaño cambiante del sprite de animación (una espada extendida haría que el personaje se atascase en pasillos). Define un rectángulo físico constante alrededor del centro del personaje, por ejemplo `HALF_W = 5.0` y `HALF_H = 7.0` (10×14 px para un sprite de 16×16).
+
+2. **Mueve y resuelve primero el eje X**
+
+   Desplaza `self.x += self.vx` y consulta `tmap.collides_rect(self.x - HALF_W, self.y - HALF_H, HALF_W * 2, HALF_H * 2)`. Si hay solapamiento con un tile sólido, encaja `self.x` exactamente contra el borde izquierdo o derecho de esa columna de tiles y pon `self.vx = 0.0`.
+
+3. **Mueve y resuelve después el eje Y**
+
+   Con la nueva `self.x` ya libre de paredes, desplaza `self.y += self.vy` y comprueba de nuevo `tmap.collides_rect(...)`. Si `self.vy >= 0`, el jugador ha aterrizado sobre la fila de tiles (`self.on_ground = True`); si `self.vy < 0`, ha golpeado un techo. En ambos casos ajusta `self.y` al borde exacto del tile y pon `self.vy = 0.0`.
+
+4. **Conecta la cámara del `Scroll` al jugador**
+
+   Asigna `self.scroll_id = 0` a tu `Player` (y a enemigos/monedas/hitboxes del nivel) y lanza `start_scroll(0, tilemap=tmap, target=player, smoothing=0.14)`. La cámara seguirá suavemente al personaje respetando automáticamente los límites del mapa (`tilemap.pixel_width × tilemap.pixel_height`).
+
+</Steps>
+
+```python title="Resolución de colisiones contra Tilemap separada por ejes (X luego Y)"
+import math
+from divyr import Tilemap
+
+HALF_W = 5.0  # Caja física de 10 px de ancho
+HALF_H = 7.0  # Caja física de 14 px de alto
+
+
+def move_and_collide(self, tmap: Tilemap) -> None:
+    ts = tmap.tile_size
+
+    # --- PASO 1: Eje X (paredes) ---
+    self.x += self.vx
+    # Mantener dentro de los límites horizontales del mapa
+    self.x = max(HALF_W, min(tmap.pixel_width - HALF_W, self.x))
+
+    if tmap.collides_rect(self.x - HALF_W, self.y - HALF_H, HALF_W * 2, HALF_H * 2):
+        if self.vx > 0.0:
+            right_col = math.floor((self.x + HALF_W - 0.001) / ts)
+            self.x = right_col * ts - HALF_W
+        elif self.vx < 0.0:
+            left_col = math.floor((self.x - HALF_W) / ts)
+            self.x = (left_col + 1) * ts + HALF_W
+        self.vx = 0.0
+
+    # --- PASO 2: Eje Y (suelo y techos) ---
+    self.y += self.vy
+    self.on_ground = False
+
+    if tmap.collides_rect(self.x - HALF_W, self.y - HALF_H, HALF_W * 2, HALF_H * 2):
+        if self.vy >= 0.0:
+            bottom_row = math.floor((self.y + HALF_H - 0.001) / ts)
+            self.y = bottom_row * ts - HALF_H
+            self.on_ground = True
+        else:
+            top_row = math.floor((self.y - HALF_H) / ts)
+            self.y = (top_row + 1) * ts + HALF_H
+        self.vy = 0.0
+```
+
+<Aside type="note" title="Alternativa con puntos de control en platformer_demo">
+En `examples/platformer_demo/main.py` también puedes ver una variante clásica estilo DIV que usa `self.get_point(1)` (pies) y `self.get_point(2)` (cabeza) junto con `tmap.is_solid(x, y)`. Usar `collides_rect()` es ideal cuando el personaje se mueve rápido o tiene un tamaño mayor que un tile, porque evalúa automáticamente todas las celdas del AABB.
+</Aside>
+
+<figure class="divyr-shot divyr-pixel-shot">
+  <img
+    src="/screenshots/game-platformer-level.png"
+    alt="Captura real de Pixel Quest (examples/platformer_demo) mostrando al héroe saltando sobre plataformas del tilemap con monedas y enemigos"
+  />
+  <figcaption>
+    <code>examples/platformer_demo</code> en acción: el héroe con <code>scroll_id = 0</code> seguido suavemente por la cámara sobre un <code>Tilemap</code> multicapa con paralaje y terrenos sólidos.
+  </figcaption>
+</figure>
+
+---
+
+## 5. Combate, Ataque con Hitbox temporal e Invulnerabilidad (`HURT`)
+
+Aquí brilla de verdad la arquitectura de procesos de Divyr: **un ataque cuerpo a cuerpo no es un rectángulo manual más dentro de `Player`, sino un pequeño `Process` hijo (`AttackHitbox`) con vida propia**.
+
+### Ventajas de modelar el ataque como proceso hijo
+
+- **Anclaje automático con `get_point(HeroCP.HAND)`:** cada fotograma el hitbox pregunta a `self.father` dónde está su mano/arma, respetando automáticamente `FLAG_FLIP_H` cuando el personaje mira a izquierda o derecha.
+- **Colisión pixel-perfect gratis:** al usar un sprite de arco de espada (`"slash_arc"`), `self.collision(Enemy)` comprueba exactamente la silueta curva del tajo.
+- **Jerarquía DIV gratuita:** como `AttackHitbox` nace dentro de `Player.main()`, `hitbox.father` es `Player`. Si el juego se pausa con `signal(world, S_FREEZE_TREE)` o el jugador muere/reinicia con `S_KILL_TREE`, el hitbox se congela o se destruye automáticamente con él.
+- **Anti-doble impacto:** el hitbox guarda un conjunto `hit_ids: set[int]` para asegurarse de dañar a cada enemigo una sola vez por tajo.
+
+```python title="Proceso hijo AttackHitbox anclado a la mano del jugador"
+from divyr import Process, frame
+
+
+class AttackHitbox(Process):
+    """Tajo temporal anclado al punto de control HAND del proceso padre."""
+
+    def __init__(self, damage: int = 1, active_frames: int = 8) -> None:
+        self.graph = "slash_arc"
+        self.scroll_id = 0
+        self.z = -6  # Delante del jugador (z=-5)
+        self.damage = damage
+        self.active_frames = active_frames
+        self.hit_ids: set[int] = set()
+
+    def main(self):
+        for step in range(self.active_frames):
+            # Si el padre murió o fue interrumpido (HURT/DEAD), cancelamos el ataque
+            if self.father is None or not self.father.alive:
+                return
+            if getattr(self.father, "fsm_state", None) != HeroState.ATTACK:
+                return
+
+            # Seguir el punto de control HAND del padre con su mismo espejado
+            hx, hy = self.father.get_point(HeroCP.HAND)
+            self.x = hx
+            self.y = hy
+            self.flags = self.father.flags
+            self.alpha = max(60, 235 - step * 22)  # Desvanecimiento suave del tajo
+
+            # Detectar enemigos alcanzados por el arco de espada
+            enemy = self.collision(Enemy)
+            if enemy is not None and enemy.id not in self.hit_ids:
+                self.hit_ids.add(enemy.id)
+                knock_dir = 1.0 if self.father.facing >= 0 else -1.0
+                enemy.take_damage(self.damage, knock_dir=knock_dir)
+
+            yield frame()
+        # Al terminar el bucle for, AttackHitbox muere automáticamente
+```
+
+<Aside type="caution" title="Bloqueo de movimiento durante el ataque">
+Mientras `self.fsm_state == HeroState.ATTACK`, aplicamos fricción en tierra para frenar el desplazamiento del personaje (dando peso al golpe) y bloqueamos cambios de `facing` para que no pueda darse la vuelta a mitad de un espadazo. Al completarse `self.anim_finished`, la FSM vuelve limpiamente a `IDLE`, `RUN` o `FALL`.
+</Aside>
+
+### Daño, *knockback* y parpadeo de invulnerabilidad (`HURT`)
+
+Cuando un enemigo toca al personaje y `self.invuln_timer == 0`:
+
+1. Restamos vida (`self.hp = max(0, self.hp - amount)`).
+2. Calculamos la dirección opuesta a la fuente del daño y aplicamos un impulso de retroceso (*knockback*): `self.vx = knock_dir * 2.6`, `self.vy = -2.8`, `self.on_ground = False`.
+3. Si `self.hp <= 0`, entramos en el estado terminal `HeroState.DEAD`.
+4. Si sigue vivo, entramos en `HeroState.HURT`, fijamos un bloqueo corto de control (`self.hitstun_timer = 14` fotogramas) y activamos una ventana de invulnerabilidad más larga (`self.invuln_timer = 75` fotogramas) durante la cual el sprite parpadea alternando `self.alpha` entre `110` y `255`.
+
+```python
+def apply_damage(self, amount: int, source_x: float) -> None:
+    if self.fsm_state == HeroState.DEAD or self.invuln_timer > 0:
+        return
+    self.hp = max(0, self.hp - amount)
+    knock_dir = -1.0 if self.x < source_x else 1.0
+    self.vx = knock_dir * 2.6
+    self.vy = -2.8
+    self.on_ground = False
+
+    if self.hp <= 0:
+        self.invuln_timer = 0
+        self.alpha = 255
+        self.enter_state(HeroState.DEAD, force=True)
+        return
+
+    self.hitstun_timer = 14
+    self.invuln_timer = 75
+    self.enter_state(HeroState.HURT, force=True)
+```
+
+---
+
+## 6. Depurar la Máquina de Estados en vivo
+
+Uno de los mayores placeres de desarrollar personajes en **Divyr Studio** es poder inspeccionar la FSM sin llenar el código de `print()` ni perder el ritmo del combate.
+
+<figure class="divyr-shot">
+  <img
+    src="/screenshots/ide-debugger-inspector.png"
+    alt="Live Debugger e Inspector de Procesos de Divyr Studio mostrando el árbol jerárquico de procesos, sus variables locales y controles de pausa y avance fotograma a fotograma"
+  />
+  <figcaption>
+    El <strong>Live Debugger</strong> de <code>divyr-studio</code> conectado por IPC JSON-RPC (puerto <code>19890</code>): árbol de procesos vivos, variables locales (<code>locals</code>) en tiempo real y controles <strong>Pause / Resume / Step Frame</strong>.
+  </figcaption>
+</figure>
+
+### Flujo de depuración paso a paso para tu FSM
+
+<Steps>
+
+1. **Lanza el juego con depuración activa**
+
+   Pulsa el botón **Debug** en la barra superior de `divyr-studio` (o ejecuta `divyr run mi_juego --debug-port 19890` desde la terminal). El panel **Live Debugger** se conectará automáticamente a `127.0.0.1:19890`.
+
+2. **Selecciona `Player` en el árbol de procesos**
+
+   En la pestaña **Processes** verás toda la jerarquía en vivo (`LevelDirector → Player → AttackHitbox`). Al hacer clic en `Player`, el panel inferior muestra sus atributos del motor (`x`, `y`, `z`, `graph`, `flags`, `alpha`, `state: ALIVE`) y debajo la sección **`locals`** con todos tus atributos de juego:
+   - `fsm_state`: `"IDLE"`, `"RUN"`, `"JUMP"`, `"FALL"`, `"ATTACK"`, `"HURT"`, `"DEAD"`
+   - `vx`, `vy`, `on_ground`, `facing`
+   - `hp`, `coyote_timer`, `jump_buffer`, `hitstun_timer`, `invuln_timer`
+
+3. **Verifica ventanas de pocos fotogramas con Pause + Step Frame**
+
+   ¿Quieres comprobar si el *coyote time* realmente dura 6 fotogramas o si `AttackHitbox` nace exactamente en el segundo fotograma del espadazo? Pulsa **Pause** justo antes de atacar o saltar y ve pulsando **Step Frame (+1)**: verás cambiar `anim_index`, aparecer `AttackHitbox` como hijo directo de `Player`, actualizarse `hp` del enemigo y morir `AttackHitbox` exactamente 8 fotogramas después.
+
+4. **Prueba señales DIV en caliente**
+
+   Desde el propio inspector puedes enviar `S_FREEZE` a un enemigo para probar el alcance de tu espada contra un objetivo quieto, y luego `S_WAKEUP` para reanudar su patrulla.
+
+</Steps>
+
+---
+
+## 7. Código completo listo para copiar
+
+A continuación tienes un ejemplo **100% completo, autónomo y ejecutable** con la API real de Divyr v0.6.0. Incluye el controlador `Player` completo con los 7 estados, *coyote time*, *jump buffering*, colisiones X/Y contra `Tilemap`, combate con `AttackHitbox` anclado a `HeroCP.HAND`, un enemigo de pruebas (`TrainingSlime`) y un `LevelDirector`.
+
+La función `build_demo_assets()` construye un FPG y un `Tilemap` completos en memoria usando únicamente `divyr.Surface` y `divyr.Rect` para que puedas copiar, ejecutar y probar toda la FSM al instante sin archivos externos; cuando quieras pasar a tus propios gráficos en disco, solo sustituye esa llamada por `divyr.load_fpg("assets/platformer.dfpg")` y `Tilemap.load("assets/level1.tilemap.json", fpg=fpg)`.
+
+```python title="main.py — Personaje completo con FSM, Game Feel, Tilemap y Combate"
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from enum import Enum, IntEnum
+
+import divyr
+from divyr import (
+    FLAG_FLIP_H,
+    FLAG_NONE,
+    Fpg,
+    Process,
+    Rect,
+    S_KILL,
+    Surface,
+    TileLayer,
+    Tilemap,
+    frame,
+    key,
+    key_pressed,
+    key_released,
+    run,
+    set_clear_color,
+    signal,
+    start_scroll,
+    write,
+)
+
+WIDTH, HEIGHT = 320, 180
+
+
+class HeroState(str, Enum):
+    IDLE = "IDLE"
+    RUN = "RUN"
+    JUMP = "JUMP"
+    FALL = "FALL"
+    ATTACK = "ATTACK"
+    HURT = "HURT"
+    DEAD = "DEAD"
+
+
+class HeroCP(IntEnum):
+    CENTER = 0
+    FEET = 1
+    HEAD = 2
+    HAND = 3
+
+
+@dataclass(frozen=True)
+class AnimClip:
+    frames: tuple[str, ...]
+    fps: float = 10.0
+    loop: bool = True
+
+
+ANIMATIONS: dict[HeroState, AnimClip] = {
+    HeroState.IDLE:   AnimClip(("hero_idle",), fps=4.0, loop=True),
+    HeroState.RUN:    AnimClip(("hero_run1", "hero_run2"), fps=10.0, loop=True),
+    HeroState.JUMP:   AnimClip(("hero_jump",), fps=8.0, loop=False),
+    HeroState.FALL:   AnimClip(("hero_fall",), fps=8.0, loop=False),
+    HeroState.ATTACK: AnimClip(("hero_atk1", "hero_atk2", "hero_atk3"), fps=18.0, loop=False),
+    HeroState.HURT:   AnimClip(("hero_hurt",), fps=8.0, loop=False),
+    HeroState.DEAD:   AnimClip(("hero_dead",), fps=6.0, loop=False),
+}
+
+
+class WorldState:
+    def __init__(self) -> None:
+        self.fpg: Fpg | None = None
+        self.tilemap: Tilemap | None = None
+        self.player: Player | None = None
+
+
+WORLD = WorldState()
+
+
+def build_demo_assets() -> tuple[Fpg, Tilemap]:
+    """Crea un FPG y un Tilemap de práctica en memoria si aún no usas archivos en disco.
+    En un proyecto real reemplaza esto por:
+        fpg = divyr.load_fpg("assets/platformer.dfpg")
+        tmap = Tilemap.load("assets/level1.tilemap.json", fpg=fpg)
+    """
+    fpg = divyr.create_fpg("fsm_demo")
+
+    def make_hero(body_color: tuple[int, int, int], visor: tuple[int, int, int], arm_offset: int = 0):
+        surf = Surface((16, 16))
+        surf.draw_rect(body_color, Rect(4, 2, 8, 12), border_radius=2)
+        surf.draw_rect(visor, Rect(8, 4, 4, 3))
+        surf.draw_rect((235, 240, 255), Rect(10 + arm_offset, 8, 4, 3))
+        return surf
+
+    hero_cps = {
+        HeroCP.CENTER: (8, 8),
+        HeroCP.FEET: (8, 15),
+        HeroCP.HEAD: (8, 1),
+        HeroCP.HAND: (15, 9),  # Punto de anclaje del arma a la derecha del centro
+    }
+
+    fpg.add_surface(1, make_hero((70, 145, 255), (255, 230, 110)), alias="hero_idle", control_points=hero_cps)
+    fpg.add_surface(2, make_hero((60, 165, 255), (255, 230, 110), 1), alias="hero_run1", control_points=hero_cps)
+    fpg.add_surface(3, make_hero((90, 130, 245), (255, 230, 110), -1), alias="hero_run2", control_points=hero_cps)
+    fpg.add_surface(4, make_hero((100, 200, 255), (255, 255, 160)), alias="hero_jump", control_points=hero_cps)
+    fpg.add_surface(5, make_hero((65, 120, 220), (255, 210, 90)), alias="hero_fall", control_points=hero_cps)
+    fpg.add_surface(6, make_hero((110, 175, 255), (255, 255, 255), 1), alias="hero_atk1", control_points=hero_cps)
+    fpg.add_surface(7, make_hero((130, 195, 255), (255, 255, 255), 2), alias="hero_atk2", control_points=hero_cps)
+    fpg.add_surface(8, make_hero((95, 155, 255), (255, 230, 110), 1), alias="hero_atk3", control_points=hero_cps)
+    fpg.add_surface(9, make_hero((255, 95, 110), (255, 255, 255)), alias="hero_hurt", control_points=hero_cps)
+    fpg.add_surface(10, make_hero((90, 95, 110), (160, 165, 180)), alias="hero_dead", control_points=hero_cps)
+
+    # Arco de espada para el proceso hijo AttackHitbox
+    slash = Surface((16, 14))
+    slash.draw_rect((255, 245, 140), Rect(2, 2, 12, 10), width=3, border_radius=6)
+    fpg.add_surface(20, slash, alias="slash_arc", control_points={0: (2, 7)})
+
+    # Enemigo de prueba
+    slime = Surface((14, 12))
+    slime.draw_rect((200, 80, 220), Rect(1, 2, 12, 10), border_radius=4)
+    slime.draw_rect((255, 255, 255), Rect(4, 5, 2, 2))
+    slime.draw_rect((255, 255, 255), Rect(9, 5, 2, 2))
+    fpg.add_surface(30, slime, alias="slime", control_points={0: (7, 6)})
+
+    # Tile sólido de suelo/plataforma (16x16)
+    tile = Surface((16, 16))
+    tile.fill((72, 92, 128))
+    tile.draw_rect((110, 210, 130), Rect(0, 0, 16, 4))
+    tile.draw_rect((48, 62, 88), Rect(0, 0, 16, 16), width=1)
+    fpg.add_surface(40, tile, alias="tile_ground")
+
+    # Tilemap de 30x12 tiles (480x192 px) con plataformas y muros
+    cols, rows = 30, 12
+    grid = [[0 for _ in range(cols)] for _ in range(rows)]
+    for c in range(cols):
+        grid[rows - 1][c] = 40  # Suelo base
+        grid[rows - 2][c] = 40 if c in (0, cols - 1) else 0
+    for c in range(6, 11):
+        grid[8][c] = 40
+    for c in range(13, 18):
+        grid[6][c] = 40
+    for c in range(20, 25):
+        grid[8][c] = 40
+
+    tmap = Tilemap(
+        width=cols,
+        height=rows,
+        tile_size=16,
+        fpg=fpg,
+        layers=[TileLayer(name="terrain", tiles=grid, parallax_x=1.0, parallax_y=1.0, solid=True)],
+    )
+    return fpg, tmap
+
+
+class TrainingSlime(Process):
+    """Enemigo sencillo con vida, knockback y parpadeo al recibir golpes."""
+
+    def __init__(self, x: float, y: float, patrol_min: float, patrol_max: float) -> None:
+        self.fpg = WORLD.fpg
+        self.graph = "slime"
+        self.scroll_id = 0
+        self.x = x
+        self.y = y
+        self.z = -3
+        self.hp = 3
+        self.vx = -0.6
+        self.patrol_min = patrol_min
+        self.patrol_max = patrol_max
+        self.hurt_flash = 0
+
+    def take_damage(self, amount: int, knock_dir: float) -> None:
+        self.hp -= amount
+        self.x += knock_dir * 8.0
+        self.hurt_flash = 10
+        if self.hp <= 0:
+            signal(self, S_KILL)
+
+    def main(self):
+        while True:
+            self.x += self.vx
+            if self.x <= self.patrol_min or self.x >= self.patrol_max:
+                self.vx = -self.vx
+            self.flags = FLAG_FLIP_H if self.vx > 0 else FLAG_NONE
+
+            if self.hurt_flash > 0:
+                self.hurt_flash -= 1
+                self.alpha = 120 if (self.hurt_flash // 2) % 2 == 0 else 255
+            else:
+                self.alpha = 255
+            yield frame()
+
+
+class AttackHitbox(Process):
+    """Hitbox temporal de espada anclado a HeroCP.HAND del proceso padre."""
+
+    def __init__(self, damage: int = 1, active_frames: int = 8) -> None:
+        self.fpg = WORLD.fpg
+        self.graph = "slash_arc"
+        self.scroll_id = 0
+        self.z = -6
+        self.damage = damage
+        self.active_frames = active_frames
+        self.hit_ids: set[int] = set()
+
+    def main(self):
+        for step in range(self.active_frames):
+            if self.father is None or not self.father.alive:
+                return
+            if getattr(self.father, "fsm_state", None) != HeroState.ATTACK:
+                return
+
+            hx, hy = self.father.get_point(HeroCP.HAND)
+            self.x, self.y = hx, hy
+            self.flags = self.father.flags
+            self.alpha = max(60, 240 - step * 24)
+
+            enemy = self.collision(TrainingSlime)
+            if enemy is not None and enemy.id not in self.hit_ids:
+                self.hit_ids.add(enemy.id)
+                enemy.take_damage(self.damage, knock_dir=float(self.father.facing))
+
+            yield frame()
+
+
+class Player(Process):
+    """Controlador de personaje completo basado en FSM + Game Feel + Tilemap."""
+
+    HALF_W = 5.0
+    HALF_H = 7.0
+
+    MAX_SPEED = 2.2
+    GROUND_ACCEL = 0.35
+    GROUND_FRICTION = 0.28
+    AIR_ACCEL = 0.20
+    AIR_FRICTION = 0.06
+
+    JUMP_SPEED = -4.9
+    GRAVITY_RISE = 0.22
+    GRAVITY_FALL = 0.30
+    MAX_FALL = 5.2
+
+    COYOTE_FRAMES = 6
+    JUMP_BUFFER_FRAMES = 6
+    ATTACK_COOLDOWN = 14
+
+    def __init__(self, x: float, y: float) -> None:
+        self.fpg = WORLD.fpg
+        self.scroll_id = 0
+        self.x = x
+        self.y = y
+        self.z = -5
+        self.priority = 10
+
+        # Variables visibles en tiempo real en el Live Debugger (panel locals)
+        self.fsm_state: HeroState = HeroState.IDLE
+        self.vx: float = 0.0
+        self.vy: float = 0.0
+        self.facing: int = 1
+        self.hp: int = 5
+        self.on_ground: bool = False
+        self.coyote_timer: int = 0
+        self.jump_buffer: int = 0
+        self.attack_cooldown: int = 0
+        self.hitstun_timer: int = 0
+        self.invuln_timer: int = 0
+
+        # Estado interno del animador
+        self.state_frames: int = 0
+        self.anim_index: int = 0
+        self.anim_timer: float = 0.0
+        self.anim_finished: bool = False
+        self._hitbox_spawned: bool = False
+
+        self.enter_state(HeroState.IDLE, force=True)
+        WORLD.player = self
+
+    def enter_state(self, new_state: HeroState, *, force: bool = False) -> None:
+        if self.fsm_state == new_state and not force:
+            return
+        self.fsm_state = new_state
+        self.state_frames = 0
+        self.anim_index = 0
+        self.anim_timer = 0.0
+        self.anim_finished = False
+        self._hitbox_spawned = False
+        self.graph = ANIMATIONS[new_state].frames[0]
+
+    def step_animation(self, dt: float = 1.0 / 60.0) -> None:
+        clip = ANIMATIONS[self.fsm_state]
+        if self.anim_finished or not clip.frames:
+            return
+        if len(clip.frames) == 1:
+            if not clip.loop:
+                self.anim_timer += dt
+                if self.anim_timer >= 1.0 / max(0.1, clip.fps):
+                    self.anim_finished = True
+            return
+
+        self.anim_timer += dt
+        frame_dur = 1.0 / max(0.1, clip.fps)
+        while self.anim_timer >= frame_dur:
+            self.anim_timer -= frame_dur
+            if self.anim_index + 1 < len(clip.frames):
+                self.anim_index += 1
+            elif clip.loop:
+                self.anim_index = 0
+            else:
+                self.anim_finished = True
+                break
+        self.graph = clip.frames[self.anim_index]
+
+    def apply_damage(self, amount: int, source_x: float) -> None:
+        if self.fsm_state == HeroState.DEAD or self.invuln_timer > 0:
+            return
+        self.hp = max(0, self.hp - amount)
+        knock_dir = -1.0 if self.x < source_x else 1.0
+        self.vx = knock_dir * 2.6
+        self.vy = -2.8
+        self.on_ground = False
+
+        if self.hp <= 0:
+            self.invuln_timer = 0
+            self.alpha = 255
+            self.enter_state(HeroState.DEAD, force=True)
+            return
+
+        self.hitstun_timer = 14
+        self.invuln_timer = 75
+        self.enter_state(HeroState.HURT, force=True)
+
+    def _apply_horizontal_physics(self, move_dir: float) -> None:
+        accel = self.GROUND_ACCEL if self.on_ground else self.AIR_ACCEL
+        friction = self.GROUND_FRICTION if self.on_ground else self.AIR_FRICTION
+
+        if move_dir != 0.0:
+            self.vx = max(-self.MAX_SPEED, min(self.MAX_SPEED, self.vx + move_dir * accel))
+            self.facing = 1 if move_dir > 0 else -1
+        else:
+            if abs(self.vx) <= friction:
+                self.vx = 0.0
+            else:
+                self.vx -= friction if self.vx > 0 else -friction
+
+    def _move_and_collide(self, tmap: Tilemap) -> None:
+        ts = tmap.tile_size
+
+        # 1. Resolver eje X
+        self.x = max(self.HALF_W, min(tmap.pixel_width - self.HALF_W, self.x + self.vx))
+        if tmap.collides_rect(self.x - self.HALF_W, self.y - self.HALF_H, self.HALF_W * 2, self.HALF_H * 2):
+            if self.vx > 0.0:
+                col = math.floor((self.x + self.HALF_W - 0.001) / ts)
+                self.x = col * ts - self.HALF_W
+            elif self.vx < 0.0:
+                col = math.floor((self.x - self.HALF_W) / ts)
+                self.x = (col + 1) * ts + self.HALF_W
+            self.vx = 0.0
+
+        # 2. Resolver eje Y
+        self.y += self.vy
+        self.on_ground = False
+        if tmap.collides_rect(self.x - self.HALF_W, self.y - self.HALF_H, self.HALF_W * 2, self.HALF_H * 2):
+            if self.vy >= 0.0:
+                row = math.floor((self.y + self.HALF_H - 0.001) / ts)
+                self.y = row * ts - self.HALF_H
+                self.on_ground = True
+            else:
+                row = math.floor((self.y - self.HALF_H) / ts)
+                self.y = (row + 1) * ts + self.HALF_H
+            self.vy = 0.0
+
+    def main(self):
+        tmap = WORLD.tilemap
+        assert tmap is not None
+
+        while True:
+            self.state_frames += 1
+
+            # 1. Lectura de entrada del fotograma
+            move_dir = (1.0 if key("right") or key("d") else 0.0) - (1.0 if key("left") or key("a") else 0.0)
+            jump_pressed = key_pressed("space") or key_pressed("up") or key_pressed("w") or key_pressed("z")
+            jump_released = key_released("space") or key_released("up") or key_released("w") or key_released("z")
+            attack_pressed = key_pressed("x") or key_pressed("j")
+
+            if self.attack_cooldown > 0:
+                self.attack_cooldown -= 1
+
+            # 2. Temporizadores de Coyote Time y Jump Buffering
+            if self.on_ground:
+                self.coyote_timer = self.COYOTE_FRAMES
+            elif self.coyote_timer > 0:
+                self.coyote_timer -= 1
+
+            if jump_pressed:
+                self.jump_buffer = self.JUMP_BUFFER_FRAMES
+            elif self.jump_buffer > 0:
+                self.jump_buffer -= 1
+
+            # 3. Lógica por estado de la FSM
+            if self.fsm_state == HeroState.DEAD:
+                self._apply_horizontal_physics(0.0)
+
+            elif self.fsm_state == HeroState.HURT:
+                # Frenar suavemente el knockback durante el hitstun
+                self.vx *= 0.92
+                self.hitstun_timer -= 1
+                if self.hitstun_timer <= 0:
+                    self.enter_state(HeroState.IDLE if self.on_ground else HeroState.FALL)
+
+            elif self.fsm_state == HeroState.ATTACK:
+                # Frenado firme en tierra, inercia ligera en aire
+                self._apply_horizontal_physics(0.0 if self.on_ground else move_dir * 0.35)
+                # Generar el hitbox temporal a partir del fotograma 1 de la animación
+                if not self._hitbox_spawned and self.anim_index >= 1:
+                    self._hitbox_spawned = True
+                    AttackHitbox(damage=1, active_frames=8)
+                if self.anim_finished:
+                    if not self.on_ground:
+                        self.enter_state(HeroState.FALL)
+                    elif abs(self.vx) > 0.15:
+                        self.enter_state(HeroState.RUN)
+                    else:
+                        self.enter_state(HeroState.IDLE)
+
+            else:
+                # Estados locomotores: IDLE, RUN, JUMP, FALL
+                self._apply_horizontal_physics(move_dir)
+
+                if attack_pressed and self.attack_cooldown == 0:
+                    self.attack_cooldown = self.ATTACK_COOLDOWN
+                    self.enter_state(HeroState.ATTACK, force=True)
+                elif self.jump_buffer > 0 and self.coyote_timer > 0:
+                    self.vy = self.JUMP_SPEED
+                    self.on_ground = False
+                    self.coyote_timer = 0
+                    self.jump_buffer = 0
+                    self.enter_state(HeroState.JUMP)
+
+                if jump_released and self.vy < -1.5:
+                    self.vy *= 0.5
+
+            # 4. Gravedad asimétrica + colisión separada X -> Y
+            grav = self.GRAVITY_RISE if self.vy < 0 else self.GRAVITY_FALL
+            self.vy = min(self.MAX_FALL, self.vy + grav)
+            self._move_and_collide(tmap)
+
+            # 5. Transiciones automáticas tras resolver la física
+            if self.fsm_state in (HeroState.IDLE, HeroState.RUN, HeroState.JUMP, HeroState.FALL):
+                if not self.on_ground:
+                    self.enter_state(HeroState.JUMP if self.vy < 0 else HeroState.FALL)
+                elif abs(self.vx) > 0.15:
+                    self.enter_state(HeroState.RUN)
+                else:
+                    self.enter_state(HeroState.IDLE)
+
+            # 6. Invulnerabilidad y daño por contacto con enemigos
+            if self.invuln_timer > 0:
+                self.invuln_timer -= 1
+                self.alpha = 110 if (self.invuln_timer // 4) % 2 == 0 else 255
+            else:
+                self.alpha = 255
+                enemy = self.collision(TrainingSlime)
+                if enemy is not None:
+                    self.apply_damage(1, source_x=enemy.x)
+
+            # 7. Actualizar espejado y fotograma de animación
+            self.flags = FLAG_FLIP_H if self.facing < 0 else FLAG_NONE
+            self.step_animation()
+
+            yield frame()
+
+
+class LevelDirector(Process):
+    def main(self):
+        set_clear_color(18, 24, 38)
+        WORLD.fpg, WORLD.tilemap = build_demo_assets()
+
+        player = Player(x=48.0, y=140.0)
+        start_scroll(0, tilemap=WORLD.tilemap, target=player, smoothing=0.14)
+
+        TrainingSlime(x=180.0, y=166.0, patrol_min=130.0, patrol_max=230.0)
+        TrainingSlime(x=340.0, y=166.0, patrol_min=290.0, patrol_max=410.0)
+
+        write(6, 6, lambda: f"STATE: {player.fsm_state.value}", color=(120, 235, 255), size=12)
+        write(WIDTH - 6, 6, lambda: f"HP: {player.hp}", color=(120, 250, 150), align="right", size=12)
+        write(
+            WIDTH // 2,
+            HEIGHT - 12,
+            "ARROWS/WASD: MOVER  SPACE: SALTAR  X/J: ATACAR",
+            color=(180, 195, 225),
+            align="center",
+            size=10,
+        )
+
+        while True:
+            yield frame()
+
+
+if __name__ == "__main__":
+    run(LevelDirector, width=WIDTH, height=HEIGHT, fps=60, scale=3, title="Divyr FSM Character Demo")
+```
+
+---
+
+### Siguiente paso
+
+Ya tienes un personaje responsivo con FSM, física afinada y combate. Ahora puedes darle una interfaz moderna con el tutorial de [**Crear UIs con `.dui` y `.dcss`**](/tutoriales/crear-uis-dui-dcss/), o añadir audio retro y empaquetar tu juego en [**Tilemaps, Audio SFX y Exportación**](/tutoriales/juego-completo-y-exportacion/).

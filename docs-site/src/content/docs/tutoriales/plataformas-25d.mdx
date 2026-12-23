@@ -1,0 +1,398 @@
+---
+title: Plataformas 2.5D (Escenario 3D + Sprites 2D)
+description: Construye un juego de plataformas 2.5D en Divyr v0.6.0 combinando niveles 3D .glb con spawn_from_glb(), escenas *.scene.json, sprites pixel-art .dfpg en modo quad_upright con blob shadows, VFX (partículas, hit_stop, camera_shake, vignette) y HUD .dui.
+---
+
+import { Steps, Aside, Tabs, TabItem, FileTree, Badge } from '@astrojs/starlight/components';
+
+<Badge text="Divyr v0.6.0" variant="tip" /> <Badge text="Modo 2.5D" variant="note" /> <Badge text="Raylib 3D + .dfpg" variant="success" />
+
+El estilo **2.5D** (o *HD-2D*, al estilo de *Paper Mario*, *Klonoa* o *Octopath Traveler*) combina **escenarios 3D con perspectiva real, luces y niebla** con **personajes y enemigos dibujados en sprites 2D pixel-art**. Gracias al backend unificado de **Raylib** en Divyr v0.6.0, ambos mundos comparten el mismo **Z-buffer**, VFX de post-procesado y el mismo planificador de procesos `yield frame()`.
+
+En este tutorial recorreremos paso a paso la arquitectura real de **`examples/platformer_25d_demo/`** (*Skybridge 2.5D*) para que puedas construir tus propios plataformas 2.5D con total control.
+
+---
+
+## 1. Estructura de un proyecto 2.5D y `divyr.toml`
+
+Un proyecto 2.5D reutiliza tus carpetas `.dfpg` y `.dui`/`.dcss`, añadiendo únicamente `assets/models/` para los escenarios `.glb` exportados desde **Blender**, **Blockbench** o **TrenchBroom**:
+
+<FileTree>
+- platformer_25d_demo/
+  - **divyr.toml** Configurado con `mode = "2.5d"` y sección `[render3d]`
+  - **main.py** Procesos `Process3D`, `Camera3D`, `spawn_from_glb()` y `UIProcess`
+  - assets/
+    - models/
+      - **level1.glb** Geometría 3D + nodos `collider_*` y `spawn_*`
+    - sprites.dfpg/
+      - atlas.json
+      - hero_idle.png, hero_run1.png, hero_run2.png, hero_jump.png, coin_1.png, slime_1.png...
+    - ui/
+      - **hud.dui**
+      - **hud.dcss**
+    - sfx/
+      - jump.wav, coin.wav, stomp.wav, hurt.wav, win.wav
+</FileTree>
+
+### Manifiesto `divyr.toml` para modo 2.5D
+
+```toml title="examples/platformer_25d_demo/divyr.toml"
+[project]
+name = "platformer_25d_demo"
+version = "0.1.0"
+divyr_version = ">=0.6.0"
+resolution = [640, 360]
+fps = 60
+entry_point = "main.py"
+window_title = "Skybridge 2.5D — Divyr 2.5D Platformer Demo"
+scale = 2
+mode = "2.5d"
+backend = "auto"
+
+[render3d]
+fov = 52.0
+near = 0.1
+far = 150.0
+ambient_color = [78, 92, 128]
+msaa = true
+vsync = true
+```
+
+<Aside type="tip" title="Sistema de coordenadas 3D en Divyr">
+  A diferencia del 2D (`+Y` hacia abajo y `z` como capa de dibujado), en `Process3D` Divyr usa coordenadas de **mano derecha**: **`+X` derecha**, **`+Y` arriba** y **`-Z` hacia el fondo** (`+Z` hacia la cámara). La profundidad visual se resuelve automáticamente mediante el Z-buffer de OpenGL.
+</Aside>
+
+---
+
+## 2. Flujo con niveles `.glb` y `spawn_from_glb()`
+
+En lugar de programar a mano docenas de coordenadas de plataformas, monedas y enemigos en Python, diseñas tu nivel en **Blender**, **Blockbench** o **TrenchBroom** y lo exportas como **`.glb`**.
+
+Dentro del archivo `.glb`, añade **nodos vacíos (*empties*)** siguiendo la convención oficial de Divyr:
+
+| Prefijo / Nombre del nodo | Qué hace `spawn_from_glb()` automáticamente |
+| :--- | :--- |
+| `collider_*` o `colision_*` | Registra un `StaticCollider3D` en `CollisionSystem3D` usando la caja envolvente de la malla (`mesh_bounds`) o `AABB.from_center_size(marker.position, marker.scale)` si es un nodo vacío. |
+| `spawn_player` | Emparejamiento exacto en `mapping` para crear el héroe en `(marker.x, marker.y, marker.z)`. |
+| `spawn_coin_*` | Emparejamiento por prefijo más largo (`"spawn_coin_"` captura `spawn_coin_0`, `spawn_coin_1`...). |
+| `spawn_enemy_*` | Instancia un enemigo por cada marcador del nivel. |
+| `spawn_goal` | Coloca la bandera o meta final del escenario. |
+
+Además, al abrir `level1.glb` en **Divyr Studio**, el **Visor 3D de Modelos** dibuja la malla con órbita interactiva, muestra cada marcador `spawn_*` / `collider_*` y genera un fragmento `spawn_from_glb(...)` listo para copiar.
+
+```python title="Carga del nivel .glb, luces, niebla y cámara lateral en World25D"
+from divyr import (
+    Camera3D,
+    FogConfig,
+    GlbMarker,
+    Light3D,
+    Process,
+    Process3D,
+    Skybox,
+    add_light,
+    clear_lights,
+    clear_static_colliders,
+    frame,
+    set_camera_3d,
+    set_fog,
+    set_skybox,
+    spawn_from_glb,
+)
+
+
+class LevelGeometry(Process3D):
+    """Dibuja la malla estática del puente 3D cargada desde level1.glb."""
+
+    def __init__(self) -> None:
+        super().__init__(x=0.0, y=0.0, z=0.0, model=STATE.level_model, cast_shadow=False)
+
+    def main(self):
+        while True:
+            yield frame()
+
+
+class World25D(Process):
+    def main(self):
+        clear_static_colliders()
+        clear_lights()
+
+        # Atmósfera 3D: cielo degradado, luz ambiental + sol direccional y niebla suave
+        set_skybox(Skybox(top_color=(26, 46, 92), bottom_color=(120, 178, 232)))
+        add_light(Light3D(kind="ambient", color=(90, 108, 145), intensity=0.55, name="sky_ambient"))
+        add_light(
+            Light3D(
+                kind="directional",
+                direction=(-0.35, -1.0, -0.4),
+                color=(255, 246, 224),
+                intensity=1.0,
+                name="sun",
+            )
+        )
+        set_fog(FogConfig(enabled=True, color=(92, 138, 196), start=22.0, end=85.0))
+
+        LevelGeometry()
+
+        hero_ref: list[Hero25D] = []
+
+        def spawn_hero(m: GlbMarker) -> Hero25D:
+            hero = Hero25D(m)
+            hero_ref.append(hero)
+            return hero
+
+        # Registra los collider_* del .glb y lanza cada entidad Python en su marcador
+        spawn_from_glb(
+            "assets/models/level1.glb",
+            mapping={
+                "spawn_player": spawn_hero,
+                "spawn_coin_": Coin25D,
+                "spawn_enemy_": Slime25D,
+                "spawn_goal": GoalFlag25D,
+            },
+            create_colliders=True,
+        )
+
+        # Cámara 3D lateral con seguimiento suavizado y profundidad Z fijada
+        cam = Camera3D(position=(0.0, 3.6, 11.0), target=(1.0, 1.0, 0.0), fov=52.0)
+        if hero_ref:
+            cam.follow(
+                hero_ref[0],
+                offset=(1.2, 2.8, 11.0),
+                look_offset=(1.6, 0.6, 0.0),
+                smoothing=0.12,
+                lock_z=11.0,
+            )
+        set_camera_3d(cam)
+
+        while True:
+            yield frame()
+```
+
+---
+
+## 3. Sprites 2D `.dfpg` en espacio 3D (`quad_upright` y `blob_shadow`)
+
+Para integrar sprites 2D pixel-art dentro de un escenario 3D sin que parezcan pegatinas planas ni rompan el Z-buffer, `Process3D` resuelve automáticamente tres piezas clave:
+
+1. **`sprite_mode="quad_upright"`:** dibuja el sprite `.dfpg` como un plano 3D vertical en el mundo (`"billboard"` lo orienta en todos los ejes para partículas; `"cylindrical"` gira solo en `+Y`).
+2. **Shader *Alpha-Cutout* (`alpha_cutout.fs`):** descarta en GPU los píxeles con alfa menor que `0.1`, de modo que los bordes transparentes alrededor del personaje nunca escriben en el Z-buffer ni recortan columnas o plataformas detrás.
+3. **Sombra proyectada (`blob_shadow=True`):** el motor lanza automáticamente un rayo hacia abajo desde el proceso y dibuja una sombra circular suave sobre el suelo 3D inferior (`blob_shadow_radius`), indispensable para leer la posición exacta de aterrizaje al saltar.
+
+```python title="Moneda coleccionable y enemigo patrullando con sprites .dfpg en 3D"
+import math
+from divyr import BoxCollider, FLAG_FLIP_H, FLAG_NONE, GlbMarker, Process3D, Vec3, frame, raycast
+
+
+class Coin25D(Process3D):
+    def __init__(self, marker: GlbMarker) -> None:
+        super().__init__(
+            x=marker.x,
+            y=marker.y,
+            z=marker.z,
+            fpg=STATE.fpg,
+            graph="coin_1",
+            sprite_mode="quad_upright",
+            pixels_per_unit=16.0,
+            blob_shadow=True,
+            blob_shadow_radius=0.28,
+            collider=BoxCollider(size=(0.65, 0.65, 0.65), is_trigger=True),
+        )
+        self.base_y = marker.y
+
+    def main(self):
+        t = 0
+        while True:
+            self.graph = "coin_1" if (t // 10) % 2 == 0 else "coin_2"
+            self.y = self.base_y + math.sin(t * 0.1) * 0.16
+            t += 1
+            yield frame()
+
+
+class Slime25D(Process3D):
+    def __init__(self, marker: GlbMarker) -> None:
+        super().__init__(
+            x=marker.x,
+            y=marker.y,
+            z=marker.z,
+            fpg=STATE.fpg,
+            graph="slime_1",
+            sprite_mode="quad_upright",
+            pixels_per_unit=16.0,
+            blob_shadow=True,
+            blob_shadow_radius=0.38,
+            collider=BoxCollider(size=(0.75, 0.65, 0.75)),
+        )
+        self.vx = -0.045
+        self.home_x = marker.x
+
+    def main(self):
+        t = 0
+        while True:
+            self.graph = "slime_1" if (t // 14) % 2 == 0 else "slime_2"
+            self.flags = FLAG_FLIP_H if self.vx > 0 else FLAG_NONE
+
+            # Mantener apoyado sobre el suelo 3D
+            gy = self.ground_y(max_distance=4.0)
+            if gy is not None:
+                self.y = gy + 0.35
+
+            # Detectar bordes de plataforma y muros con raycast()
+            ahead_x = self.x + (0.55 if self.vx > 0 else -0.55)
+            floor_ahead = raycast(
+                Vec3(ahead_x, self.y + 0.3, self.z),
+                Vec3(0.0, -1.0, 0.0),
+                max_distance=1.2,
+                ignore=self,
+            )
+            if floor_ahead is None or abs(self.x - self.home_x) > 2.4:
+                self.vx = -self.vx
+            else:
+                self.x += self.vx
+
+            t += 1
+            yield frame()
+```
+
+---
+
+## 4. Control del héroe 2.5D con `raycast()`, *Coyote Time* y `collision_3d()`
+
+En un plataformas 2.5D de plano lateral (`z = 0.0`), el control se siente tan preciso como en un juego 2D clásico combinando:
+
+- `raycast(origin, direction, max_distance, ignore=self)` contra los colisionadores estáticos `collider_*` del `.glb` para paredes, suelo y techos.
+- *Coyote time* y *jump buffering* de 6 fotogramas a 60 FPS fijos.
+- `self.collision_3d(Coin25D)`, `self.collision_3d(Slime25D)` y `self.collision_3d(GoalFlag25D)` para recoger monedas, pisar enemigos desde arriba (`self.vy < -0.02 and self.y > slime.y + 0.15`) y cruzar la meta.
+- Audio posicional con `play_sound(snd, volume=0.55, position_3d=self.position, max_distance=28.0)`.
+
+```python title="Bucle principal de Hero25D en examples/platformer_25d_demo/main.py"
+class Hero25D(Process3D):
+    GRAVITY = 0.018
+    MAX_FALL = -0.34
+    MOVE_SPEED = 0.135
+    JUMP_SPEED = 0.31
+    HALF_HEIGHT = 0.55
+
+    def __init__(self, marker: GlbMarker) -> None:
+        super().__init__(
+            x=marker.x,
+            y=marker.y,
+            z=marker.z,
+            fpg=STATE.fpg,
+            graph="hero_idle",
+            sprite_mode="quad_upright",
+            pixels_per_unit=14.0,
+            blob_shadow=True,
+            blob_shadow_radius=0.42,
+            collider=BoxCollider(size=(0.75, 1.1, 0.75)),
+            priority=10,
+        )
+        self.vx = 0.0
+        self.vy = 0.0
+        self.on_ground = False
+        self.coyote_frames = 0
+        self.jump_buffer = 0
+
+    def main(self):
+        anim_tick = 0
+        while True:
+            move = (1.0 if key("right") or key("d") else 0.0) - (1.0 if key("left") or key("a") else 0.0)
+            if move < 0:
+                self.flags = FLAG_FLIP_H
+            elif move > 0:
+                self.flags = FLAG_NONE
+            self.vx = move * self.MOVE_SPEED
+
+            # 1. Movimiento horizontal protegido por raycast contra muros
+            if abs(self.vx) > 1e-4:
+                step_dir = Vec3(1.0 if self.vx > 0 else -1.0, 0.0, 0.0)
+                if raycast(self.position, step_dir, max_distance=0.45 + abs(self.vx), ignore=self) is None:
+                    self.x += self.vx
+
+            # 2. Coyote time + jump buffer
+            self.coyote_frames = 6 if self.on_ground else max(0, self.coyote_frames - 1)
+            self.jump_buffer = 6 if (key_pressed("space") or key_pressed("w") or key_pressed("up")) else max(0, self.jump_buffer - 1)
+            if self.jump_buffer > 0 and self.coyote_frames > 0:
+                self.vy = self.JUMP_SPEED
+                self.on_ground = False
+                self.coyote_frames = 0
+                self.jump_buffer = 0
+
+            # 3. Gravedad (+Y arriba -> restamos GRAVITY) y suelo por raycast
+            self.vy = max(self.MAX_FALL, self.vy - self.GRAVITY)
+            next_y = self.y + self.vy
+            self.on_ground = False
+
+            if self.vy <= 0.0:
+                floor_hit = raycast(
+                    Vec3(self.x, self.y + 0.1, self.z),
+                    Vec3(0.0, -1.0, 0.0),
+                    max_distance=self.HALF_HEIGHT + abs(self.vy) + 0.18,
+                    ignore=self,
+                )
+                if floor_hit is not None and floor_hit.point.y >= next_y - self.HALF_HEIGHT - 0.05:
+                    self.y = floor_hit.point.y + self.HALF_HEIGHT
+                    self.vy = 0.0
+                    self.on_ground = True
+                else:
+                    self.y = next_y
+            else:
+                self.y = next_y
+
+            # 4. Animación de sprite .dfpg
+            if not self.on_ground:
+                self.graph = "hero_jump"
+            elif abs(self.vx) > 0.01:
+                anim_tick += 1
+                self.graph = "hero_run1" if (anim_tick // 8) % 2 == 0 else "hero_run2"
+            else:
+                self.graph = "hero_idle"
+
+            # 5. Interacción con monedas y enemigos 3D
+            coin = self.collision_3d(Coin25D)
+            if coin is not None:
+                signal(coin, S_KILL)
+                STATE.coins += 1
+                STATE.score += 100
+
+            yield frame()
+```
+
+---
+
+## 5. HUD `.dui` encima del 3D y pruebas rápidas
+
+El HUD de `platformer_25d_demo` es un `UIProcess` estándar que carga `assets/ui/hud.dui` con `z=-500`. Divyr compone automáticamente la interfaz sobre la escena 3D sin ningún paso extra:
+
+```python
+class Hud25D(UIProcess):
+    def main(self):
+        self.load_ui("assets/ui/hud.dui", z=-500, coordinate_space="logical")
+        self.ui.bind(STATE)
+        banner_box = self.ui.query("#banner-box")
+        while True:
+            if banner_box is not None:
+                banner_box.toggle_class("hidden", not bool(STATE.banner))
+            yield frame()
+```
+
+### Ejecutar y validar tu proyecto 2.5D
+
+```bash
+# Jugar en ventana con Raylib (GPU OpenGL)
+uv run --project engine divyr run examples/platformer_25d_demo
+
+# Prueba automatizada sin ventana (100 % CPU con HeadlessBackend)
+uv run --project engine divyr run examples/platformer_25d_demo --headless --max-frames 120
+
+# Lanzar con depurador IPC v1.3 (Scene 3D + Processes + UI Tree + Post-FX en vivo)
+uv run --project engine divyr run examples/platformer_25d_demo --debug-port 19890
+```
+
+<Aside type="tip" title="VFX y Scene3DEditor en platformer_25d_demo">
+  La demo incluye `scenes/level1.scene.json` editable visualmente en el **Scene3DEditor** de Divyr Studio (con bloqueo de vista lateral 2.5D) e integra `add_effect("vignette")`, `ParticleEmitter(mode="3d")`, `self.flash()`, `camera_shake()` y `hit_stop(3)` en cada salto sobre enemigos o daño.
+</Aside>
+
+---
+
+### Siguiente paso
+
+¿Quieres dar el salto a un mundo **100 % 3D** con modelos `.glb`, cámara orbital TPS y luces múltiples? Continúa con [**Juegos 3D con Process3D, Luces y `.glb`**](/tutoriales/juegos-3d-raylib/) o explora efectos avanzados y físicas en [**VFX, Shaders, Iluminación 2D/3D y Físicas**](/tutoriales/vfx-shaders-y-fisicas/).
