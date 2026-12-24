@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "divyr"
-version = "0.13.0"
+version = "0.13.1"
 description = "2D, 2.5D, and 3D Game Engine inspired by DIV Games Studio, powered by Python and Raylib"
 readme = "README.md"
 requires-python = ">=3.12"

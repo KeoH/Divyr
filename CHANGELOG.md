@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.1](https://github.com/KeoH/Divyr/compare/v0.13.0...v0.13.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* Game error execution ([5f67082](https://github.com/KeoH/Divyr/commit/5f67082ab0687c4216375d06c21283ce932f298e))
+* Game error execution ([70cc175](https://github.com/KeoH/Divyr/commit/70cc17596f58da34e3e5bcadc8bcb5e69053da2a))
+
 ## [0.13.0](https://github.com/KeoH/Divyr/compare/v0.12.0...v0.13.0) (2026-12-23)
 
 
