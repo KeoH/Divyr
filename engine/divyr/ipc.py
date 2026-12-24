@@ -48,7 +48,7 @@ class DebugIpcServer:
         runtime: Runtime,
         host: str = DEFAULT_DEBUG_HOST,
         port: int = DEFAULT_DEBUG_PORT,
-        engine_version: str = "0.12.0",  # x-release-please-version
+        engine_version: str = "0.12.1",  # x-release-please-version
     ) -> None:
         self.runtime = runtime
         self.host = host
