@@ -49,8 +49,11 @@ chmod 0644 "${STAGE_DIR}/usr/share/applications/divyr-studio.desktop"
 install -m 0644 "${IDE_DIR}/assets/icon-256.png" "${STAGE_DIR}/usr/share/icons/hicolor/256x256/apps/divyr-studio.png"
 install -m 0644 "${IDE_DIR}/assets/icon.svg" "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/divyr-studio.svg"
 
-# Bundled Python engine (pyproject.toml + uv.lock + divyr/ package, excluding dev/cache dirs)
+# Bundled Python engine (pyproject.toml + README.md + uv.lock + divyr/ package, excluding dev/cache dirs)
 install -m 0644 "${ENGINE_DIR}/pyproject.toml" "${STAGE_DIR}/usr/share/divyr-studio/engine/pyproject.toml"
+if [ -f "${ENGINE_DIR}/README.md" ]; then
+  install -m 0644 "${ENGINE_DIR}/README.md" "${STAGE_DIR}/usr/share/divyr-studio/engine/README.md"
+fi
 if [ -f "${ENGINE_DIR}/uv.lock" ]; then
   install -m 0644 "${ENGINE_DIR}/uv.lock" "${STAGE_DIR}/usr/share/divyr-studio/engine/uv.lock"
 fi

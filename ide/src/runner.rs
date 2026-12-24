@@ -105,6 +105,9 @@ impl ProjectRunner {
                     if let Some(venv_dir) = uv_project_env_for_engine(eng) {
                         cmd.env("UV_PROJECT_ENVIRONMENT", venv_dir);
                     }
+                    if should_freeze_uv_for_engine(eng) {
+                        cmd.env("UV_FROZEN", "1");
+                    }
                 }
             }
         }
@@ -193,6 +196,7 @@ impl ProjectRunner {
         let args = args.to_vec();
         let output_dir = output_dir.to_string();
         let uv_env = engine_dir.and_then(uv_project_env_for_engine);
+        let uv_frozen = engine_dir.is_some_and(should_freeze_uv_for_engine);
 
         let active_jobs = Arc::clone(&self.active_jobs);
         active_jobs.fetch_add(1, Ordering::Relaxed);
@@ -217,6 +221,9 @@ impl ProjectRunner {
                 .stderr(Stdio::piped());
             if let Some(venv_dir) = uv_env {
                 cmd.env("UV_PROJECT_ENVIRONMENT", venv_dir);
+            }
+            if uv_frozen {
+                cmd.env("UV_FROZEN", "1");
             }
             match cmd.spawn() {
                 Ok(mut child) => {
@@ -422,6 +429,9 @@ pub fn build_run_command(
             if eng.join("pyproject.toml").is_file() {
                 args.push("--project".to_string());
                 args.push(eng.display().to_string());
+                if should_freeze_uv_for_engine(eng) {
+                    args.push("--frozen".to_string());
+                }
             }
         }
         args.extend(crate::project::uv_dependency_args(
@@ -531,6 +541,15 @@ pub fn uv_project_env_for_engine(engine_dir: &Path) -> Option<PathBuf> {
     Some(venv_dir)
 }
 
+/// Returns `true` when `uv` should run in `--frozen` mode against `engine_dir`:
+/// specifically when `engine_dir` is not writable (e.g. AppImage FUSE mount or
+/// `/usr/share/divyr-studio/engine`) and contains a bundled `uv.lock`.
+/// Without `--frozen` / `UV_FROZEN=1`, `uv run --project <engine_dir>` tries to
+/// rewrite `uv.lock` in place and fails on read-only filesystems.
+pub fn should_freeze_uv_for_engine(engine_dir: &Path) -> bool {
+    !is_dir_writable(engine_dir) && engine_dir.join("uv.lock").is_file()
+}
+
 fn is_dir_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".divyr_write_probe_{}", std::process::id()));
     match std::fs::OpenOptions::new()
@@ -608,5 +627,50 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["--debug-port", "19890"]));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_should_freeze_uv_for_readonly_engine_with_lockfile() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RoGuard(PathBuf);
+        impl Drop for RoGuard {
+            fn drop(&mut self) {
+                let eng = self.0.join("engine");
+                if eng.exists() {
+                    let _ = std::fs::set_permissions(&eng, std::fs::Permissions::from_mode(0o755));
+                }
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let base = std::env::temp_dir().join(format!(
+            "divyr_uv_frozen_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let proj = base.join("game");
+        let eng = base.join("engine");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&eng).unwrap();
+        let _guard = RoGuard(base.clone());
+
+        std::fs::write(eng.join("pyproject.toml"), "[project]\nname = 'divyr'\n").unwrap();
+        std::fs::write(eng.join("uv.lock"), "version = 1\n").unwrap();
+
+        assert!(!should_freeze_uv_for_engine(&eng));
+
+        std::fs::set_permissions(&eng, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if !is_dir_writable(&eng) {
+            assert!(should_freeze_uv_for_engine(&eng));
+            let (_prog, args) = build_run_command(true, &proj, Some(&eng), &[], false, 19890);
+            assert!(args.iter().any(|a| a == "--frozen"));
+
+            std::fs::set_permissions(&eng, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::remove_file(eng.join("uv.lock")).unwrap();
+            std::fs::set_permissions(&eng, std::fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(!should_freeze_uv_for_engine(&eng));
+        }
     }
 }
