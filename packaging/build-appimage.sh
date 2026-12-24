@@ -102,8 +102,11 @@ install -m 0644 "${IDE_DIR}/assets/icon.svg" "${APPDIR}/usr/share/icons/hicolor/
 install -m 0644 "${IDE_DIR}/assets/icon-256.png" "${APPDIR}/divyr-studio.png"
 ln -sf divyr-studio.png "${APPDIR}/.DirIcon"
 
-# Bundled Python engine (pyproject.toml + uv.lock + divyr/ package, excluding dev/cache dirs)
+# Bundled Python engine (pyproject.toml + README.md + uv.lock + divyr/ package, excluding dev/cache dirs)
 install -m 0644 "${ENGINE_DIR}/pyproject.toml" "${APPDIR}/usr/share/divyr-studio/engine/pyproject.toml"
+if [[ -f "${ENGINE_DIR}/README.md" ]]; then
+  install -m 0644 "${ENGINE_DIR}/README.md" "${APPDIR}/usr/share/divyr-studio/engine/README.md"
+fi
 if [[ -f "${ENGINE_DIR}/uv.lock" ]]; then
   install -m 0644 "${ENGINE_DIR}/uv.lock" "${APPDIR}/usr/share/divyr-studio/engine/uv.lock"
 fi

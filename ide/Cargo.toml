@@ -1,6 +1,6 @@
 [package]
 name = "divyr-studio"
-version = "0.12.0"
+version = "0.12.1"
 edition = "2021"
 description = "Modern integrated 2D/2.5D/3D game development IDE for Divyr"
 

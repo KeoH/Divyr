@@ -126,6 +126,9 @@ impl ExportWizard {
         if let Some(eng) = engine_dir {
             args.push("--project".to_string());
             args.push(eng.display().to_string());
+            if crate::runner::should_freeze_uv_for_engine(eng) {
+                args.push("--frozen".to_string());
+            }
         }
 
         // Inject per-project Python dependencies (`divyr.toml` dependencies + `requirements.txt`)
@@ -1764,5 +1767,48 @@ mod tests {
         assert!(listing2.contains("./usr/lib/shmup-demo/shmup_demo"));
         assert!(listing2.contains("./usr/lib/shmup-demo/_internal/data.txt"));
         assert!(listing2.contains("./usr/share/applications/shmup-demo.desktop"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_export_commands_add_frozen_for_readonly_engine_with_lockfile() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RoGuard(PathBuf);
+        impl Drop for RoGuard {
+            fn drop(&mut self) {
+                let eng = self.0.join("engine");
+                if eng.exists() {
+                    let _ = fs::set_permissions(&eng, fs::Permissions::from_mode(0o755));
+                }
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let base = std::env::temp_dir().join(format!(
+            "divyr_export_frozen_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let eng = base.join("engine");
+        fs::create_dir_all(&eng).unwrap();
+        let _guard = RoGuard(base.clone());
+
+        fs::write(eng.join("pyproject.toml"), "[project]\nname = 'divyr'\n").unwrap();
+        fs::write(eng.join("uv.lock"), "version = 1\n").unwrap();
+        fs::set_permissions(&eng, fs::Permissions::from_mode(0o555)).unwrap();
+
+        if crate::runner::should_freeze_uv_for_engine(&eng) {
+            let py_wiz = ExportWizard::default();
+            let (_prog, py_args) =
+                py_wiz.build_command("main.py", "shmup_demo", None, Some(&eng), &[]);
+            assert!(py_args.iter().any(|a| a == "--frozen"));
+
+            let mut nk_wiz = ExportWizard::default();
+            nk_wiz.backend = ExportBackend::Nuitka;
+            let (_prog, nk_args) =
+                nk_wiz.build_command("main.py", "shmup_demo", None, Some(&eng), &[]);
+            assert!(nk_args.iter().any(|a| a == "--frozen"));
+        }
     }
 }
